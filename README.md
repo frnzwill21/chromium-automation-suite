@@ -6,12 +6,14 @@ A powerful pair of **Manifest V3 Chromium extensions** designed for web scraping
 
 ### 1. HTML & Content Extractor Pro (`html-extractor/`)
 Capture web pages in multiple formats with one click:
-- **Full DOM HTML**: Serializes the complete live DOM including **Shadow DOM**, same-origin **iframes**, and live `<input>` / `<textarea>` / `<select>` states.
-- **Sanitized Clean HTML**: Powered by **[DOMPurify](https://github.com/cure53/DOMPurify)** (v3.2.7) to strip unsafe scripts, trackers, and inline event handlers.
-- **Article Markdown (AI-Ready)**: Powered by **[Mozilla Readability](https://github.com/mozilla/readability)** (v0.6.0) + **[Turndown](https://github.com/mixmark-io/turndown)** (v7.2.0) to extract clean main article content with metadata frontmatter and convert it to GitHub-style Markdown.
-- **Page Metadata & Structure (JSON)**: Extracts `<meta>` tags, headings outline, form inputs/buttons, and links as structured JSON.
-- **Interactive Element Picker**: Hover and click any element on a page to copy its optimal **CSS Selector**, **XPath**, and ready-to-paste **YAML Automator locator snippet**.
-- **One-Click Copy or Download** with live size/word stats and preview.
+- **Offline Archive (Single-File HTML)**: Self-contained `.html` archive with inlined external CSS (`<link rel="stylesheet">`), recursive `@import` rules, `url(...)` fonts/images as Base64 data URIs, `<canvas>` snapshots, Shadow DOM styles, absolute links, and `download_date`/`source_url` metadata.
+- **Full DOM HTML**: Serializes the complete live DOM including **Shadow DOM** (Declarative Shadow DOM), **Constructable Stylesheets** (`adoptedStyleSheets`), **`<canvas>` snapshots**, live **`<dialog open>`** & `<input>` / `<textarea>` / `<select>` states, `<template>`, and same-origin **iframes**.
+- **Sanitized Clean HTML**: Powered by **[DOMPurify](https://github.com/cure53/DOMPurify)** (v3.2.7) to strip unsafe scripts, inline styles, SVGs, trackers, and inline event handlers while keeping automation attributes (`data-testid`, `name`, `aria-*`, `role`).
+- **Article Markdown (AI-Ready)**: Powered by **[Defuddle](https://github.com/kepano/defuddle)** (v0.19.13) + **[Mozilla Readability](https://github.com/mozilla/readability)** (v0.6.0) + **[Turndown](https://github.com/mixmark-io/turndown)** (v7.2.0) — preserves code blocks/math/metadata on articles and switches automatically to GFM table + form-control mode on web apps.
+- **ARIA Snapshot (YAML Tree)**: Playwright/Browser-Use style hierarchical accessibility tree (`snapshot` + `refs` locators) for low-token AI reasoning and deterministic element targeting.
+- **Page Metadata & Structure (JSON)**: Extracts `<meta>` tags, headings (`h1`–`h6`), tables, links, and interactive controls with live state, context, and unique locators.
+- **Interactive Element Picker**: Hover and click any element on a page to copy shortest unique CSS selectors via **[@medv/finder](https://github.com/antonmedv/finder)** (v4.0.2), single-quoted **XPath**, `Name`, and ready-to-paste **YAML Automator** locator snippets.
+- **One-Click Copy or Download** with live size/word/ref stats and preview.
 
 ### 2. YAML Automator Studio (`yaml-automator/`)
 A full Side Panel browser automation studio powered by **[js-yaml](https://github.com/nodeca/js-yaml)**:
@@ -45,7 +47,9 @@ See [`examples/sample-workflow.yaml`](examples/sample-workflow.yaml) for a ready
 
 | Library | Purpose | License |
 | :--- | :--- | :--- |
-| [@mozilla/readability](https://github.com/mozilla/readability) | Main article & metadata extraction | Apache-2.0 |
-| [Turndown](https://github.com/mixmark-io/turndown) | HTML to Markdown conversion | MIT |
+| [Defuddle](https://github.com/kepano/defuddle) | Modern article/SPA content & metadata extraction | MIT |
+| [@mozilla/readability](https://github.com/mozilla/readability) | Fallback article & metadata extraction | Apache-2.0 |
+| [Turndown](https://github.com/mixmark-io/turndown) | HTML to Markdown conversion (+ GFM tables & controls) | MIT |
 | [DOMPurify](https://github.com/cure53/DOMPurify) | XSS-safe HTML sanitization | Apache-2.0 / MPL-2.0 |
+| [@medv/finder](https://github.com/antonmedv/finder) | Shortest unique CSS selector generator | MIT |
 | [js-yaml](https://github.com/nodeca/js-yaml) | YAML 1.2 parser & serializer | MIT |

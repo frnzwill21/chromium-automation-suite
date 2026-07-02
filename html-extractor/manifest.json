@@ -1,14 +1,24 @@
 {
   "manifest_version": 3,
   "name": "HTML & Content Extractor Pro",
-  "version": "2.0.0",
-  "description": "Extract full DOM (Shadow DOM & inputs), sanitized HTML (DOMPurify), clean Markdown (Mozilla Readability + Turndown), page metadata JSON, and CSS/XPath selectors.",
+  "version": "2.4.0",
+  "description": "Extract full DOM, Offline Single-File HTML Archive (inlined CSS, fonts, images), sanitized HTML (DOMPurify), clean Markdown (Defuddle + Readability + Turndown), ARIA Snapshot YAML, page metadata JSON, and optimal CSS/XPath selectors (@medv/finder).",
   "permissions": [
     "activeTab",
     "scripting",
     "downloads",
-    "clipboardWrite"
+    "sidePanel",
+    "storage"
   ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "action": {
     "default_popup": "popup.html"
   }
