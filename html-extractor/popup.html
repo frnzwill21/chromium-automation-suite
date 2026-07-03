@@ -119,6 +119,56 @@
             cursor: pointer;
         }
 
+
+        .crawl-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 6px;
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid #1e293b;
+        }
+
+        .crawl-field label {
+            display: block;
+            font-size: 10px;
+            color: #94a3b8;
+            margin-bottom: 3px;
+        }
+
+        .crawl-field input,
+        .crawl-field select {
+            width: 100%;
+            padding: 5px 6px;
+            border-radius: 6px;
+            border: 1px solid #334155;
+            background: #0f172a;
+            color: #f8fafc;
+            font-size: 11.5px;
+            margin-bottom: 0;
+        }
+
+        .crawl-routes {
+            width: 100%;
+            margin-top: 8px;
+            height: 54px;
+            padding: 6px 8px;
+            border-radius: 6px;
+            border: 1px solid #334155;
+            background: #0b1120;
+            color: #cbd5e1;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 11px;
+            resize: vertical;
+        }
+
+        .btn-danger {
+            display: none;
+            width: 100%;
+            background: linear-gradient(135deg, #ef4444, #dc2626);
+            margin-bottom: 8px;
+        }
+
         .btn-row {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -223,13 +273,14 @@
 <body>
     <div class="header">
         <h2>HTML Extractor Pro</h2>
-        <span class="badge">v2.5</span>
+        <span class="badge">v2.6</span>
     </div>
     <p class="subtitle">Extract offline Single-File HTML, full DOM, clean HTML, AI Markdown, ARIA YAML, JSON metadata, or pick selectors.</p>
 
     <label class="section-label" for="modeSelect">Extraction Format</label>
     <select id="modeSelect">
         <option value="offline-html">Offline Archive (Single-File HTML + CSS/Images/Fonts)</option>
+        <option value="site-crawl">Multi-Page Site Archive (Crawl Internal Routes → Offline ZIP)</option>
         <option value="full-dom">Full DOM HTML (Shadow DOM + Inputs + Iframes)</option>
         <option value="clean-html">Sanitized Clean HTML (DOMPurify)</option>
         <option value="markdown">Article Markdown (Defuddle + Readability + Turndown)</option>
@@ -249,10 +300,34 @@
         </div>
     </details>
 
+    <details id="crawlOptionsPanel" class="options-panel" style="display:none;" open>
+        <summary>Multi-Page Crawler Settings</summary>
+        <div class="crawl-grid">
+            <div class="crawl-field">
+                <label for="crawlMaxPages">Max Pages</label>
+                <input type="number" id="crawlMaxPages" min="1" max="50" value="10">
+            </div>
+            <div class="crawl-field">
+                <label for="crawlMaxDepth">Max Depth</label>
+                <select id="crawlMaxDepth">
+                    <option value="1" selected>1 (Direct)</option>
+                    <option value="2">2 (Nested)</option>
+                </select>
+            </div>
+            <div class="crawl-field">
+                <label for="crawlSettleMs">Wait (ms)</label>
+                <input type="number" id="crawlSettleMs" min="0" max="10000" step="100" value="1200">
+            </div>
+        </div>
+        <textarea id="crawlCustomRoutes" class="crawl-routes" placeholder="Optional custom routes (1 per line, e.g. /visi_misi)&#10;Leave empty to auto-discover internal links."></textarea>
+    </details>
+
     <div class="btn-row">
         <button id="downloadBtn" class="btn-primary">Download</button>
         <button id="copyBtn" class="btn-secondary">Copy</button>
     </div>
+
+    <button id="cancelBtn" class="btn-danger">Cancel Crawl</button>
 
     <button id="pickerBtn" class="btn-picker">Pick Element Selector (CSS + XPath)</button>
 
@@ -269,7 +344,9 @@
 
     <script src="lib/purify.min.js"></script>
     <script src="lib/turndown.js"></script>
+    <script src="lib/zip-writer.js"></script>
     <script src="offline-archiver.js"></script>
+    <script src="site-crawler.js"></script>
     <script src="popup.js"></script>
 </body>
 </html>

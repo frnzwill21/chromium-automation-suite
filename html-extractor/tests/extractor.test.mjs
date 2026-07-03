@@ -161,26 +161,30 @@ function makeEl(tag, attrs = {}, children = [], props = {}) {
     return el;
 }
 
-test('manifest.json is v2.5.0 with background service worker, sidePanel, storage, and offline options UI', () => {
+test('manifest.json is v2.6.0 with tabs permission, site-crawl mode, zip-writer, and crawler UI', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(extractorDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '2.5.0');
+    assert.equal(manifest.version, '2.6.0');
     assert.ok(!manifest.permissions.includes('clipboardWrite'));
-    assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'downloads', 'sidePanel', 'storage']);
+    assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'scripting', 'downloads', 'sidePanel', 'storage']);
     assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
     assert.equal(manifest.background?.service_worker, 'background.js');
     assert.equal(manifest.side_panel?.default_path, 'sidepanel.html');
 
     const popupHtml = fs.readFileSync(path.join(extractorDir, 'popup.html'), 'utf8');
     assert.ok(popupHtml.includes('value="offline-html"'));
-    assert.ok(popupHtml.includes('offline-archiver.js'));
-    assert.ok(popupHtml.includes('value="aria-snapshot"'));
+    assert.ok(popupHtml.includes('value="site-crawl"'));
+    assert.ok(popupHtml.includes('lib/zip-writer.js'));
+    assert.ok(popupHtml.includes('site-crawler.js'));
     assert.ok(popupHtml.includes('id="offlineOptionsPanel"'));
-    assert.ok(popupHtml.includes('>v2.5<'));
+    assert.ok(popupHtml.includes('id="crawlOptionsPanel"'));
+    assert.ok(popupHtml.includes('id="cancelBtn"'));
+    assert.ok(popupHtml.includes('>v2.6<'));
 
     const sidepanelHtml = fs.readFileSync(path.join(extractorDir, 'sidepanel.html'), 'utf8');
     assert.ok(sidepanelHtml.includes('data-ui-context="sidepanel"'));
-    assert.ok(sidepanelHtml.includes('id="offlineOptionsPanel"'));
-    assert.ok(sidepanelHtml.includes('offline-archiver.js'));
+    assert.ok(sidepanelHtml.includes('value="site-crawl"'));
+    assert.ok(sidepanelHtml.includes('id="crawlOptionsPanel"'));
+    assert.ok(sidepanelHtml.includes('site-crawler.js'));
     assert.ok(sidepanelHtml.includes('popup.js'));
 });
 
@@ -676,4 +680,95 @@ test('extractFullDOM captures responsive img currentSrc and same-origin iframe d
     } finally {
         globalThis.document = prevDoc;
     }
+});
+
+
+test('SiteCrawler URL normalization, local filename mapping, link discovery, and link rewriting', () => {
+    const SiteCrawler = require(path.join(extractorDir, 'site-crawler.js'));
+    const startUrl = 'https://smpn43bandung.netlify.app/';
+    const origin = 'https://smpn43bandung.netlify.app';
+
+    assert.equal(SiteCrawler.normalizeRouteUrl('/visi_misi/', startUrl, origin), 'https://smpn43bandung.netlify.app/visi_misi');
+    assert.equal(SiteCrawler.normalizeRouteUrl('/prestasi#highlight', startUrl, origin), 'https://smpn43bandung.netlify.app/prestasi');
+    assert.equal(SiteCrawler.normalizeRouteUrl('https://google.com/', startUrl, origin), null);
+    assert.equal(SiteCrawler.normalizeRouteUrl('/assets/logo.png', startUrl, origin), null);
+
+    const used = new Set();
+    assert.equal(SiteCrawler.urlToLocalFilename('https://smpn43bandung.netlify.app/', startUrl, used), 'index.html');
+    assert.equal(SiteCrawler.urlToLocalFilename('https://smpn43bandung.netlify.app/visi_misi', startUrl, used), 'visi_misi.html');
+    assert.equal(SiteCrawler.urlToLocalFilename('https://smpn43bandung.netlify.app/blog/berita-1', startUrl, used), 'blog__berita-1.html');
+
+    const custom = SiteCrawler.parseCustomRoutes('/\n/visi_misi\nhttps://other.test/skip\n/prestasi', startUrl);
+    assert.deepEqual(custom, [
+        'https://smpn43bandung.netlify.app/',
+        'https://smpn43bandung.netlify.app/visi_misi',
+        'https://smpn43bandung.netlify.app/prestasi'
+    ]);
+
+    const html = '<nav><a href="/">Home</a><a href="/visi_misi">Visi</a><a href="/prestasi#top">Prestasi</a><a href="https://maps.google.com">Maps</a><a href="/doc.pdf">PDF</a></nav>';
+    const links = SiteCrawler.extractInternalLinksFromHtml(html, startUrl, origin);
+    assert.deepEqual(links, [
+        'https://smpn43bandung.netlify.app/',
+        'https://smpn43bandung.netlify.app/visi_misi',
+        'https://smpn43bandung.netlify.app/prestasi'
+    ]);
+
+    const routeMap = new Map([
+        ['https://smpn43bandung.netlify.app/', 'index.html'],
+        ['https://smpn43bandung.netlify.app/visi_misi', 'visi_misi.html'],
+        ['https://smpn43bandung.netlify.app/prestasi', 'prestasi.html']
+    ]);
+    const rewritten = SiteCrawler.rewriteInternalLinks(html, routeMap, startUrl);
+    assert.ok(rewritten.includes('href="index.html"'));
+    assert.ok(rewritten.includes('href="visi_misi.html"'));
+    assert.ok(rewritten.includes('href="prestasi.html#top"'));
+    assert.ok(rewritten.includes('href="https://maps.google.com"'));
+});
+
+test('SiteCrawler.crawlSite crawls discovered routes, rewrites local links, builds valid ZIP, and respects abort', async () => {
+    const SiteCrawler = require(path.join(extractorDir, 'site-crawler.js'));
+    const ZipWriter = require(path.join(extractorDir, 'lib', 'zip-writer.js'));
+
+    const mockPages = {
+        'https://site.test/': '<!DOCTYPE html><html><body><h1>Home</h1><a href="/about">About</a><a href="/contact#form">Contact</a></body></html>',
+        'https://site.test/about': '<!DOCTYPE html><html><body><h1>About</h1><a href="/">Back Home</a></body></html>',
+        'https://site.test/contact': '<!DOCTYPE html><html><body><h1>Contact</h1><a href="/about">About</a></body></html>'
+    };
+
+    const seenCaches = new Set();
+    const res = await SiteCrawler.crawlSite({
+        startUrl: 'https://site.test/',
+        capturePageDom: async (url) => mockPages[url],
+        archiveHtml: async (rawHtml, _url, opts) => {
+            seenCaches.add(opts.sharedCaches);
+            return { html: rawHtml, stats: { stylesheets: 1, assetsInlined: 2, assetsFailed: 0, fontsPruned: 3, iframesNeutralized: 1 } };
+        },
+        zipWriter: ZipWriter,
+        options: { maxPages: 5, maxDepth: 1 }
+    });
+
+    assert.equal(seenCaches.size, 1, 'All crawled pages should share a single asset cache instance');
+    assert.equal(res.report.pagesCrawled, 3);
+    assert.equal(res.report.pagesFailed, 0);
+    assert.equal(res.report.totalFontsPruned, 9);
+    assert.equal(res.routeMap.get('https://site.test/'), 'index.html');
+    assert.equal(res.routeMap.get('https://site.test/about'), 'about.html');
+    assert.equal(res.routeMap.get('https://site.test/contact'), 'contact.html');
+    assert.ok(res.zipBytes instanceof Uint8Array);
+    assert.equal(res.zipBytes[0], 0x50); // 'P'
+    assert.equal(res.zipBytes[1], 0x4B); // 'K'
+
+    // Verify abort signal cancels cleanly
+    const ac = new AbortController();
+    ac.abort();
+    await assert.rejects(
+        () => SiteCrawler.crawlSite({
+            startUrl: 'https://site.test/',
+            capturePageDom: async (url) => mockPages[url],
+            archiveHtml: async (rawHtml) => ({ html: rawHtml, stats: {} }),
+            zipWriter: ZipWriter,
+            signal: ac.signal
+        }),
+        /cancelled/i
+    );
 });

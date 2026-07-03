@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "HTML & Content Extractor Pro",
-  "version": "2.5.0",
-  "description": "Extract zero-leak Offline Single-File HTML Archives (inlined CSS, pruned fonts, lazy/data-* images, neutralized iframes, optional compression & interactive shim), full DOM, sanitized HTML (DOMPurify), clean Markdown (Defuddle + Readability + Turndown), ARIA Snapshot YAML, page metadata JSON, and optimal CSS/XPath selectors (@medv/finder).",
+  "version": "2.6.0",
+  "description": "Extract zero-leak Offline Single-File HTML Archives, Multi-Page Offline Site ZIP Crawls (auto-rewritten local links), full DOM, sanitized HTML (DOMPurify), clean Markdown (Defuddle + Readability + Turndown), ARIA Snapshot YAML, page metadata JSON, and optimal CSS/XPath selectors (@medv/finder).",
   "permissions": [
     "activeTab",
+    "tabs",
     "scripting",
     "downloads",
     "sidePanel",

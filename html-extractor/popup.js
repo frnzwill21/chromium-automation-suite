@@ -227,7 +227,139 @@ function sendBackgroundMessage(payload) {
     });
 }
 
-async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFFLINE_OPTIONS) {
+
+async function waitForTabComplete(tabId, timeoutMs = 20000, signal = null) {
+    return new Promise((resolve, reject) => {
+        let done = false;
+        const finish = (err) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            try { chrome.tabs.onUpdated.removeListener(onUpdated); } catch (e) {}
+            if (signal) signal.removeEventListener('abort', onAbort);
+            if (err) reject(err);
+            else resolve();
+        };
+        const onAbort = () => finish(new Error('Site crawl cancelled by user.'));
+        const onUpdated = (updatedId, info) => {
+            if (updatedId === tabId && info.status === 'complete') {
+                finish(null);
+            }
+        };
+        const timer = setTimeout(() => finish(null), timeoutMs);
+        chrome.tabs.onUpdated.addListener(onUpdated);
+        if (signal) {
+            if (signal.aborted) return onAbort();
+            signal.addEventListener('abort', onAbort, { once: true });
+        }
+        chrome.tabs.get(tabId, (t) => {
+            if (chrome.runtime.lastError) return finish(new Error(chrome.runtime.lastError.message));
+            if (t && t.status === 'complete') finish(null);
+        });
+    });
+}
+
+function sleepWithAbort(ms, signal) {
+    if (!ms || ms <= 0) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) return reject(new Error('Site crawl cancelled by user.'));
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(new Error('Site crawl cancelled by user.'));
+        };
+        const timer = setTimeout(() => {
+            if (signal) signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    });
+}
+
+function createBackgroundTabCapturer(startTab, settleMs = 1200, signal = null) {
+    let workerTabId = null;
+
+    async function capturePageDom(url, isStartTab) {
+        if (signal?.aborted) throw new Error('Site crawl cancelled by user.');
+        if (isStartTab && startTab?.id) {
+            const res = await chrome.scripting.executeScript({
+                target: { tabId: startTab.id },
+                func: extractFullDOM,
+                args: [false]
+            });
+            const html = res?.[0]?.result;
+            if (!html) throw new Error(`Failed to capture DOM for ${url}`);
+            return html;
+        }
+
+        if (workerTabId === null) {
+            const created = await chrome.tabs.create({ url, active: false });
+            workerTabId = created.id;
+        } else {
+            await chrome.tabs.update(workerTabId, { url });
+        }
+
+        await waitForTabComplete(workerTabId, 20000, signal);
+        await sleepWithAbort(settleMs, signal);
+
+        const res = await chrome.scripting.executeScript({
+            target: { tabId: workerTabId },
+            func: extractFullDOM,
+            args: [false]
+        });
+        const html = res?.[0]?.result;
+        if (!html) throw new Error(`Failed to capture DOM for ${url}`);
+        return html;
+    }
+
+    async function cleanup() {
+        if (workerTabId !== null) {
+            const idToRemove = workerTabId;
+            workerTabId = null;
+            try { await chrome.tabs.remove(idToRemove); } catch (e) {}
+        }
+    }
+
+    return { capturePageDom, cleanup };
+}
+
+async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFFLINE_OPTIONS, crawlOptions = {}, signal = null) {
+    if (mode === 'site-crawl') {
+        const backgroundFetch = createBackgroundAssetFetcher();
+        const mergedOpts = { ...DEFAULT_OFFLINE_OPTIONS, ...(offlineOptions || {}), ...(crawlOptions || {}) };
+        const settleMs = Math.max(0, Number(crawlOptions?.settleMs ?? 1200));
+        const capturer = createBackgroundTabCapturer(tab, settleMs, signal);
+        try {
+            const result = await SiteCrawler.crawlSite({
+                startUrl: tab.url,
+                capturePageDom: capturer.capturePageDom,
+                archiveHtml: (rawHtml, pageUrl, archOpts) => OfflineArchiver.archiveDocumentHtml(rawHtml, pageUrl, {
+                    ...archOpts,
+                    backgroundFetch,
+                    compressImage: mergedOpts.compressImages ? compressDataUrlImage : null
+                }),
+                options: mergedOpts,
+                onProgress,
+                signal
+            });
+            const r = result.report;
+            const parts = [`${r.pagesCrawled} pages`, `${r.totalAssetsInlined} assets`];
+            if (r.totalFontsPruned > 0) parts.push(`${r.totalFontsPruned} fonts pruned`);
+            if (r.totalIframesNeutralized > 0) parts.push(`${r.totalIframesNeutralized} iframes`);
+            if (r.pagesFailed > 0) parts.push(`${r.pagesFailed} failed`);
+            return {
+                content: result.zipBytes,
+                previewText: JSON.stringify(r, null, 2),
+                isBinary: true,
+                ext: 'zip',
+                mime: 'application/zip',
+                label: `Site ZIP (${parts.join(' • ')})`,
+                report: r
+            };
+        } finally {
+            await capturer.cleanup();
+        }
+    }
+
     if (mode === 'offline-html') {
         onProgress?.('Capturing full DOM...');
         const results = await chrome.scripting.executeScript({
@@ -377,6 +509,13 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
 
     const isSidePanel = document.body?.dataset?.uiContext === 'sidepanel';
     const offlineOptionsPanel = document.getElementById('offlineOptionsPanel');
+    const crawlOptionsPanel = document.getElementById('crawlOptionsPanel');
+    const cancelBtn = document.getElementById('cancelBtn');
+    const crawlMaxPagesEl = document.getElementById('crawlMaxPages');
+    const crawlMaxDepthEl = document.getElementById('crawlMaxDepth');
+    const crawlSettleMsEl = document.getElementById('crawlSettleMs');
+    const crawlCustomRoutesEl = document.getElementById('crawlCustomRoutes');
+    let activeAbortController = null;
     const optMap = {
         neutralizeExternalIframes: document.getElementById('optNeutralizeIframes'),
         pruneUnusedFonts: document.getElementById('optPruneFonts'),
@@ -394,10 +533,25 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         return out;
     }
 
+    function readCrawlOptions() {
+        return {
+            maxPages: Math.max(1, Math.min(50, Number(crawlMaxPagesEl?.value) || 10)),
+            maxDepth: Math.max(0, Math.min(2, Number(crawlMaxDepthEl?.value ?? 1))),
+            settleMs: Math.max(0, Math.min(10000, Number(crawlSettleMsEl?.value ?? 1200))),
+            customRoutesText: crawlCustomRoutesEl?.value || ''
+        };
+    }
+
     function syncOptionsVisibility() {
+        const isOffline = modeSelect.value === 'offline-html' || modeSelect.value === 'site-crawl';
+        const isCrawl = modeSelect.value === 'site-crawl';
         if (offlineOptionsPanel) {
-            offlineOptionsPanel.style.display = modeSelect.value === 'offline-html' ? 'block' : 'none';
+            offlineOptionsPanel.style.display = isOffline ? 'block' : 'none';
         }
+        if (crawlOptionsPanel) {
+            crawlOptionsPanel.style.display = isCrawl ? 'block' : 'none';
+        }
+        copyBtn.textContent = isCrawl ? 'Copy Report' : 'Copy';
     }
 
     function persistOfflineOptions() {
@@ -428,13 +582,14 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         statusDiv.className = `status ${type}`;
     }
 
-    function updateStats(content, label) {
+    function updateStats(content, label, customPreviewText = null) {
         const bytes = new Blob([content]).size;
         const kb = (bytes / 1024).toFixed(1);
         statSize.textContent = `${kb} KB`;
         statInfo.textContent = label;
         statsDiv.style.display = 'flex';
-        const previewText = content.replace(/^\s*\n+/g, '');
+        const rawPreview = customPreviewText !== null ? customPreviewText : String(content);
+        const previewText = rawPreview.replace(/^\s*\n+/g, '');
         previewArea.value = previewText.slice(0, 1500) + (previewText.length > 1500 ? '\n... (truncated preview)' : '');
         previewArea.style.display = 'block';
     }
@@ -455,30 +610,43 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         setStatus(st.message, st.status === 'error' ? 'error' : st.status === 'success' ? 'success' : 'info');
     });
 
+    cancelBtn?.addEventListener('click', () => {
+        if (activeAbortController) {
+            activeAbortController.abort();
+            setStatus('Cancelling crawl...', 'info');
+        }
+    });
+
     async function handleAction(actionType) {
         const mode = modeSelect.value;
         downloadBtn.disabled = true;
         copyBtn.disabled = true;
-        setStatus('Extracting...', 'info');
+        activeAbortController = new AbortController();
+        if (cancelBtn && mode === 'site-crawl') {
+            cancelBtn.style.display = 'block';
+        }
+        setStatus(mode === 'site-crawl' ? 'Starting multi-page crawl...' : 'Extracting...', 'info');
         sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'running', mode, message: 'Extracting...' } });
 
         try {
             const tab = await getActiveTab();
             const offlineOpts = readOfflineOptions();
-            const { content, ext, mime, label } = await runExtraction(tab, mode, msg => {
+            const crawlOpts = readCrawlOptions();
+            const { content, previewText, isBinary, ext, mime, label } = await runExtraction(tab, mode, msg => {
                 setStatus(msg, 'info');
                 sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'running', mode, message: msg } });
-            }, offlineOpts);
-            updateStats(content, label);
+            }, offlineOpts, crawlOpts, activeAbortController.signal);
+            updateStats(content, label, previewText ?? null);
             const sizeBytes = new Blob([content]).size;
 
             if (actionType === 'copy') {
-                await navigator.clipboard.writeText(content);
-                const msg = `Copied ${label} to clipboard!`;
+                const textToCopy = isBinary ? (previewText || '') : content;
+                await navigator.clipboard.writeText(textToCopy);
+                const msg = isBinary ? `Copied crawl report JSON (${label})!` : `Copied ${label} to clipboard!`;
                 setStatus(msg, 'success');
                 sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'success', mode, message: msg, label, sizeBytes } });
             } else {
-                const blob = new Blob([content], { type: `${mime};charset=utf-8` });
+                const blob = new Blob([content], { type: isBinary ? mime : `${mime};charset=utf-8` });
 
                 let hostname = 'extracted';
                 try {
@@ -488,7 +656,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
                 const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
                 const filename = `${hostname}-${mode}-${timestamp}.${ext}`;
 
-                if (blob.size >= 2 * 1024 * 1024) {
+                if (isBinary || blob.size >= 2 * 1024 * 1024) {
                     const objUrl = URL.createObjectURL(blob);
                     const dlRes = await sendBackgroundMessage({ type: 'START_DOWNLOAD', url: objUrl, filename, saveAs: isSidePanel });
                     if (dlRes && !dlRes.ok) {
@@ -517,6 +685,8 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
             setStatus('Error: ' + error.message, 'error');
             sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'error', mode, message: 'Error: ' + error.message } });
         } finally {
+            activeAbortController = null;
+            if (cancelBtn) cancelBtn.style.display = 'none';
             downloadBtn.disabled = false;
             copyBtn.disabled = false;
         }

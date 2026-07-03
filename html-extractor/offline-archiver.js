@@ -261,8 +261,8 @@ else{initTabs();initFilters();initPosters();}
         const backgroundFetch = typeof options.backgroundFetch === 'function' ? options.backgroundFetch : null;
         const compressImage = typeof options.compressImage === 'function' ? options.compressImage : null;
         const timeoutMs = options.timeoutMs || 8000;
-        const textCache = new Map();
-        const dataUrlCache = new Map();
+        const textCache = options.sharedCaches?.textCache instanceof Map ? options.sharedCaches.textCache : new Map();
+        const dataUrlCache = options.sharedCaches?.dataUrlCache instanceof Map ? options.sharedCaches.dataUrlCache : new Map();
         const inlinedSheetUrls = new Set();
         const stats = {
             stylesheets: 0,
