@@ -1,6 +1,7 @@
 'use strict';
 
 const DEFAULT_FETCH_TIMEOUT_MS = 12000;
+const DEFAULT_MAX_ASSET_BYTES = 25 * 1024 * 1024;
 const JOB_STORAGE_KEY = 'htmlExtractorJobState';
 
 let memoryJobState = {
@@ -39,7 +40,9 @@ const EXT_MIME_MAP = {
     gif: 'image/gif',
     ico: 'image/x-icon',
     avif: 'image/avif',
-    css: 'text/css'
+    css: 'text/css',
+    js: 'application/javascript',
+    mjs: 'application/javascript'
 };
 
 function guessMimeFromUrl(url, fallback = 'application/octet-stream') {
@@ -52,8 +55,27 @@ function guessMimeFromUrl(url, fallback = 'application/octet-stream') {
     return fallback;
 }
 
+async function fetchOnce(fetchImpl, url, credentials, timeoutMs) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+        return await fetchImpl(url, {
+            credentials,
+            signal: controller ? controller.signal : undefined
+        });
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 async function handleFetchAsset(request, fetchImpl = globalThis.fetch) {
-    const { url, responseType = 'text', timeoutMs = DEFAULT_FETCH_TIMEOUT_MS } = request || {};
+    const {
+        url,
+        responseType = 'text',
+        timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
+        maxBytes = DEFAULT_MAX_ASSET_BYTES
+    } = request || {};
+
     if (!url || typeof url !== 'string') {
         return { ok: false, error: 'Missing asset URL' };
     }
@@ -61,16 +83,40 @@ async function handleFetchAsset(request, fetchImpl = globalThis.fetch) {
         return { ok: false, error: 'fetch unavailable in service worker' };
     }
 
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-
     try {
-        const res = await fetchImpl(url, {
-            credentials: 'include',
-            signal: controller ? controller.signal : undefined
-        });
+        let res = null;
+        let firstErr = null;
+        try {
+            res = await fetchOnce(fetchImpl, url, 'include', timeoutMs);
+        } catch (err) {
+            firstErr = err;
+        }
+
+        // Fallback to credentials: 'omit' for CDNs that disallow credentialed CORS requests
         if (!res || !res.ok) {
-            return { ok: false, error: `HTTP ${res ? res.status : 'error'}` };
+            try {
+                const retryRes = await fetchOnce(fetchImpl, url, 'omit', timeoutMs);
+                if (retryRes && retryRes.ok) {
+                    res = retryRes;
+                    firstErr = null;
+                } else if (!res && retryRes) {
+                    res = retryRes;
+                }
+            } catch (retryErr) {
+                if (!firstErr) firstErr = retryErr;
+            }
+        }
+
+        if (!res) {
+            return { ok: false, error: firstErr?.message || 'Network error' };
+        }
+        if (!res.ok) {
+            return { ok: false, error: `HTTP ${res.status}` };
+        }
+
+        const contentLenHeader = res.headers?.get?.('content-length');
+        if (contentLenHeader && Number(contentLenHeader) > maxBytes) {
+            return { ok: false, error: `Asset exceeds max size (${maxBytes} bytes)` };
         }
 
         const rawCt = res.headers?.get?.('content-type') || '';
@@ -81,16 +127,17 @@ async function handleFetchAsset(request, fetchImpl = globalThis.fetch) {
                 ? guessMimeFromUrl(url)
                 : cleanCt;
             const buf = await res.arrayBuffer();
+            if (buf.byteLength > maxBytes) {
+                return { ok: false, error: `Asset exceeds max size (${maxBytes} bytes)` };
+            }
             const b64 = bytesToBase64(new Uint8Array(buf));
-            return { ok: true, data: `data:${mime};base64,${b64}`, contentType: mime };
+            return { ok: true, data: `data:${mime};base64,${b64}`, contentType: mime, sizeBytes: buf.byteLength };
         }
 
         const text = await res.text();
-        return { ok: true, data: text, contentType: cleanCt || 'text/plain' };
+        return { ok: true, data: text, contentType: cleanCt || 'text/plain', sizeBytes: text.length };
     } catch (err) {
         return { ok: false, error: err?.message || String(err) };
-    } finally {
-        if (timer) clearTimeout(timer);
     }
 }
 

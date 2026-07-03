@@ -161,9 +161,9 @@ function makeEl(tag, attrs = {}, children = [], props = {}) {
     return el;
 }
 
-test('manifest.json is v2.4.0 with background service worker, sidePanel, and storage', () => {
+test('manifest.json is v2.5.0 with background service worker, sidePanel, storage, and offline options UI', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(extractorDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '2.4.0');
+    assert.equal(manifest.version, '2.5.0');
     assert.ok(!manifest.permissions.includes('clipboardWrite'));
     assert.deepEqual(manifest.permissions, ['activeTab', 'scripting', 'downloads', 'sidePanel', 'storage']);
     assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
@@ -174,10 +174,12 @@ test('manifest.json is v2.4.0 with background service worker, sidePanel, and sto
     assert.ok(popupHtml.includes('value="offline-html"'));
     assert.ok(popupHtml.includes('offline-archiver.js'));
     assert.ok(popupHtml.includes('value="aria-snapshot"'));
-    assert.ok(popupHtml.includes('>v2.4<'));
+    assert.ok(popupHtml.includes('id="offlineOptionsPanel"'));
+    assert.ok(popupHtml.includes('>v2.5<'));
 
     const sidepanelHtml = fs.readFileSync(path.join(extractorDir, 'sidepanel.html'), 'utf8');
     assert.ok(sidepanelHtml.includes('data-ui-context="sidepanel"'));
+    assert.ok(sidepanelHtml.includes('id="offlineOptionsPanel"'));
     assert.ok(sidepanelHtml.includes('offline-archiver.js'));
     assert.ok(sidepanelHtml.includes('popup.js'));
 });
@@ -579,4 +581,99 @@ test('background.js handleFetchAsset and persistent job state work cleanly', asy
     assert.equal(saved.status, 'success');
     const loaded = await bg.getJobState();
     assert.equal(loaded.message, 'Saved test.html');
+});
+
+
+test('OfflineArchiver v2.5: pickBestSrcsetUrl, unicode-range font pruning, and iframe placeholder', () => {
+    const { pickBestSrcsetUrl, parseUnicodeRanges, pruneUnusedFontFaces, buildOfflineIframePlaceholder, buildOfflineInteractiveShim } = OfflineArchiver;
+
+    assert.equal(
+        pickBestSrcsetUrl('thumb-320.jpg 320w, hero-1280.jpg 1280w, med-640.jpg 640w', 'https://example.com/page/'),
+        'https://example.com/page/hero-1280.jpg'
+    );
+    assert.equal(
+        pickBestSrcsetUrl('icon-1x.png 1x, icon-2x.png 2x', 'https://example.com/'),
+        'https://example.com/icon-2x.png'
+    );
+
+    const ranges = parseUnicodeRanges('U+0000-00FF, U+0131, U+04??');
+    assert.deepEqual(ranges, [[0x0000, 0x00FF], [0x0131, 0x0131], [0x0400, 0x04FF]]);
+
+    const sampleCss = `
+        @font-face { font-family: 'Test'; src: url(cyrillic.woff2); unicode-range: U+0400-04FF; }
+        @font-face { font-family: 'Test'; src: url(latin.woff2); unicode-range: U+0000-00FF; }
+    `;
+    const latinCodepoints = new Set([...'Hello SMPN 43 Bandung!'].map(c => c.codePointAt(0)));
+    const stats = { fontsPruned: 0 };
+    const pruned = pruneUnusedFontFaces(sampleCss, latinCodepoints, stats);
+    assert.equal(stats.fontsPruned, 1);
+    assert.ok(!pruned.includes('cyrillic.woff2'));
+    assert.ok(pruned.includes('latin.woff2'));
+
+    const placeholder = buildOfflineIframePlaceholder('https://maps.google.com/maps?q=Bandung&output=embed');
+    assert.ok(placeholder.includes('maps.google.com'));
+    assert.ok(placeholder.includes('Offline Archive Placeholder'));
+
+    const shim = buildOfflineInteractiveShim();
+    assert.ok(shim.includes('data-tab'));
+    assert.ok(shim.includes('data-filter'));
+    assert.ok(shim.includes('data-poster'));
+});
+
+test('background.js handleFetchAsset retries with credentials: omit on CORS failure and enforces maxBytes', async () => {
+    const bg = require(path.join(extractorDir, 'background.js'));
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+        calls.push(opts?.credentials);
+        if (opts?.credentials === 'include') {
+            throw new Error('CORS blocked credentialed request');
+        }
+        return {
+            ok: true,
+            headers: { get: (k) => k === 'content-type' ? 'text/css' : '20' },
+            text: async () => 'body { color: blue; }'
+        };
+    };
+
+    const res = await bg.handleFetchAsset({ url: 'https://cdn.example.com/a.css', responseType: 'text' }, mockFetch);
+    assert.equal(res.ok, true);
+    assert.equal(res.data, 'body { color: blue; }');
+    assert.deepEqual(calls, ['include', 'omit']);
+
+    const tooBig = await bg.handleFetchAsset({
+        url: 'https://cdn.example.com/huge.png',
+        responseType: 'dataUrl',
+        maxBytes: 10
+    }, async () => ({
+        ok: true,
+        headers: { get: (k) => k === 'content-length' ? '999999' : 'image/png' },
+        arrayBuffer: async () => new Uint8Array(100).buffer
+    }));
+    assert.equal(tooBig.ok, false);
+    assert.ok(tooBig.error.includes('exceeds max size'));
+});
+
+test('extractFullDOM captures responsive img currentSrc and same-origin iframe data-oa-srcdoc', () => {
+    const respImg = makeEl('img', { src: '/small.jpg', srcset: '/small.jpg 320w, /large.jpg 1280w' }, [], {});
+    respImg.complete = true;
+    respImg.naturalWidth = 1280;
+    respImg.currentSrc = 'https://example.com/large.jpg';
+
+    const sameOriginIframe = makeEl('iframe', { src: '/frame.html' }, [], {
+        contentDocument: { documentElement: makeEl('html', {}, [makeEl('body', {}, [makeText('inner frame')])]) }
+    });
+
+    const htmlRoot = makeEl('html', {}, [makeEl('body', {}, [respImg, sameOriginIframe])]);
+    const docNode = { nodeType: 9, childNodes: [{ nodeType: 10 }, htmlRoot] };
+
+    const prevDoc = globalThis.document;
+    globalThis.document = docNode;
+    try {
+        const full = extractFullDOM(false);
+        assert.ok(full.includes('data-oa-current-src="https://example.com/large.jpg"'));
+        assert.ok(full.includes('data-oa-srcdoc="'));
+        assert.ok(full.includes('inner frame'));
+    } finally {
+        globalThis.document = prevDoc;
+    }
 });

@@ -132,6 +132,51 @@ function blobToDataUrl(blob) {
     });
 }
 
+const OFFLINE_OPTIONS_STORAGE_KEY = 'htmlExtractorOfflineOptions';
+const DEFAULT_OFFLINE_OPTIONS = {
+    neutralizeExternalIframes: true,
+    pruneUnusedFonts: true,
+    inlineDataAssets: true,
+    compressImages: false,
+    offlineInteractive: false,
+    keepScripts: false
+};
+
+async function compressDataUrlImage(dataUrl, { maxWidth = 1600, quality = 0.82, minBytes = 150000 } = {}) {
+    if (!dataUrl || typeof dataUrl !== 'string' || dataUrl.length < minBytes) return dataUrl;
+    if (typeof Image === 'undefined' || typeof document === 'undefined') return dataUrl;
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            try {
+                let w = img.naturalWidth || img.width;
+                let h = img.naturalHeight || img.height;
+                if (!w || !h) return resolve(dataUrl);
+                if (w > maxWidth) {
+                    h = Math.round((h * maxWidth) / w);
+                    w = maxWidth;
+                }
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) return resolve(dataUrl);
+                ctx.drawImage(img, 0, 0, w, h);
+                const compressed = canvas.toDataURL('image/webp', quality);
+                if (compressed && compressed.startsWith('data:image/webp') && compressed.length < dataUrl.length) {
+                    resolve(compressed);
+                } else {
+                    resolve(dataUrl);
+                }
+            } catch (e) {
+                resolve(dataUrl);
+            }
+        };
+        img.onerror = () => resolve(dataUrl);
+        img.src = dataUrl;
+    });
+}
+
 async function getActiveTab() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab || !tab.id) throw new Error('No active tab found.');
@@ -182,7 +227,7 @@ function sendBackgroundMessage(payload) {
     });
 }
 
-async function runExtraction(tab, mode, onProgress) {
+async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFFLINE_OPTIONS) {
     if (mode === 'offline-html') {
         onProgress?.('Capturing full DOM...');
         const results = await chrome.scripting.executeScript({
@@ -193,15 +238,24 @@ async function runExtraction(tab, mode, onProgress) {
         const rawHtml = results?.[0]?.result;
         if (!rawHtml) throw new Error('Failed to capture DOM.');
         const backgroundFetch = createBackgroundAssetFetcher();
+        const mergedOpts = { ...DEFAULT_OFFLINE_OPTIONS, ...(offlineOptions || {}) };
         const archived = await OfflineArchiver.archiveDocumentHtml(rawHtml, tab.url, {
+            ...mergedOpts,
             onProgress,
-            backgroundFetch
+            backgroundFetch,
+            compressImage: mergedOpts.compressImages ? compressDataUrlImage : null
         });
+        const st = archived.stats;
+        const parts = [`${st.stylesheets} CSS`, `${st.assetsInlined} assets`];
+        if (st.fontsPruned > 0) parts.push(`${st.fontsPruned} fonts pruned`);
+        if (st.iframesNeutralized > 0) parts.push(`${st.iframesNeutralized} iframe`);
+        if (st.assetsFailed > 0) parts.push(`${st.assetsFailed} failed`);
         return {
             content: archived.html,
             ext: 'html',
             mime: 'text/html',
-            label: `Offline (${archived.stats.stylesheets} CSS • ${archived.stats.assetsInlined} assets)`
+            label: `Offline (${parts.join(' • ')})`,
+            stats: st
         };
     }
 
@@ -322,6 +376,52 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     const previewArea = document.getElementById('preview');
 
     const isSidePanel = document.body?.dataset?.uiContext === 'sidepanel';
+    const offlineOptionsPanel = document.getElementById('offlineOptionsPanel');
+    const optMap = {
+        neutralizeExternalIframes: document.getElementById('optNeutralizeIframes'),
+        pruneUnusedFonts: document.getElementById('optPruneFonts'),
+        inlineDataAssets: document.getElementById('optInlineDataAssets'),
+        compressImages: document.getElementById('optCompressImages'),
+        offlineInteractive: document.getElementById('optOfflineInteractive'),
+        keepScripts: document.getElementById('optKeepScripts')
+    };
+
+    function readOfflineOptions() {
+        const out = { ...DEFAULT_OFFLINE_OPTIONS };
+        for (const [key, el] of Object.entries(optMap)) {
+            if (el) out[key] = !!el.checked;
+        }
+        return out;
+    }
+
+    function syncOptionsVisibility() {
+        if (offlineOptionsPanel) {
+            offlineOptionsPanel.style.display = modeSelect.value === 'offline-html' ? 'block' : 'none';
+        }
+    }
+
+    function persistOfflineOptions() {
+        const opts = readOfflineOptions();
+        try {
+            chrome.storage?.local?.set({ [OFFLINE_OPTIONS_STORAGE_KEY]: opts });
+        } catch (e) {}
+    }
+
+    for (const el of Object.values(optMap)) {
+        el?.addEventListener('change', persistOfflineOptions);
+    }
+    modeSelect.addEventListener('change', syncOptionsVisibility);
+    syncOptionsVisibility();
+
+    try {
+        chrome.storage?.local?.get(OFFLINE_OPTIONS_STORAGE_KEY, (res) => {
+            const saved = res?.[OFFLINE_OPTIONS_STORAGE_KEY];
+            if (!saved) return;
+            for (const [key, el] of Object.entries(optMap)) {
+                if (el && typeof saved[key] === 'boolean') el.checked = saved[key];
+            }
+        });
+    } catch (e) {}
 
     function setStatus(msg, type = 'info') {
         statusDiv.textContent = msg;
@@ -345,6 +445,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         if (!st || !st.message) return;
         if (st.mode && modeSelect.querySelector(`option[value="${st.mode}"]`)) {
             modeSelect.value = st.mode;
+            syncOptionsVisibility();
         }
         if (st.sizeBytes > 0 && st.label) {
             statSize.textContent = `${(st.sizeBytes / 1024).toFixed(1)} KB`;
@@ -363,10 +464,11 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
 
         try {
             const tab = await getActiveTab();
+            const offlineOpts = readOfflineOptions();
             const { content, ext, mime, label } = await runExtraction(tab, mode, msg => {
                 setStatus(msg, 'info');
                 sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'running', mode, message: msg } });
-            });
+            }, offlineOpts);
             updateStats(content, label);
             const sizeBytes = new Blob([content]).size;
 
@@ -388,7 +490,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
 
                 if (blob.size >= 2 * 1024 * 1024) {
                     const objUrl = URL.createObjectURL(blob);
-                    const dlRes = await sendBackgroundMessage({ type: 'START_DOWNLOAD', url: objUrl, filename, saveAs: false });
+                    const dlRes = await sendBackgroundMessage({ type: 'START_DOWNLOAD', url: objUrl, filename, saveAs: isSidePanel });
                     if (dlRes && !dlRes.ok) {
                         setStatus('Error: ' + dlRes.error, 'error');
                         sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'error', mode, message: 'Error: ' + dlRes.error } });
@@ -852,6 +954,26 @@ function extractFullDOM(cleanMode = false) {
             if (node.open === true) str += ' open="open"';
         }
 
+        if (!cleanMode && tag === 'img' && node.complete && node.naturalWidth > 0 && node.currentSrc && /^https?:/i.test(node.currentSrc)) {
+            const origSrcAttr = node.getAttribute ? node.getAttribute('src') : null;
+            if (node.currentSrc !== origSrcAttr) {
+                str += ` data-oa-current-src="${escapeAttr(node.currentSrc)}"`;
+            }
+        }
+
+        let sameOriginIframeDocEl = null;
+        if (tag === 'iframe') {
+            try {
+                sameOriginIframeDocEl = node.contentDocument && node.contentDocument.documentElement;
+            } catch (e) {
+                sameOriginIframeDocEl = null;
+            }
+            if (!cleanMode && sameOriginIframeDocEl) {
+                const frameHtml = '<!DOCTYPE html>\n' + serializeDOM(sameOriginIframeDocEl);
+                str += ` data-oa-srcdoc="${escapeAttr(frameHtml)}"`;
+            }
+        }
+
         let taintedCanvas = false;
         if (!cleanMode && tag === 'canvas' && node.width > 0 && node.height > 0 && typeof node.toDataURL === 'function') {
             try {
@@ -901,12 +1023,7 @@ function extractFullDOM(cleanMode = false) {
         }
 
         if (tag === 'iframe') {
-            let docEl = null;
-            try {
-                docEl = node.contentDocument && node.contentDocument.documentElement;
-            } catch (e) {
-                docEl = null;
-            }
+            const docEl = sameOriginIframeDocEl;
             if (docEl) {
                 if (cleanMode) {
                     const src = escapeAttr(node.getAttribute('src') || '');
@@ -1266,6 +1383,7 @@ function injectElementPicker() {
         document.removeEventListener('keydown', onKey, true);
     }
 
+    let lastHoveredEl = null;
     function onMove(e) {
         const el = resolveTarget(e);
         if (!el || typeof el.getBoundingClientRect !== 'function') return;
@@ -1274,6 +1392,12 @@ function injectElementPicker() {
         overlay.style.left = rect.left + 'px';
         overlay.style.width = rect.width + 'px';
         overlay.style.height = rect.height + 'px';
+        if (el !== lastHoveredEl) {
+            lastHoveredEl = el;
+            const tag = el.tagName ? el.tagName.toLowerCase() : 'el';
+            const cssPreview = utils.getCssSelector ? utils.getCssSelector(el) : tag;
+            toast.textContent = `<${tag}> ${cssPreview} — Click to copy YAML (ESC to cancel)`;
+        }
     }
 
     async function onClick(e) {

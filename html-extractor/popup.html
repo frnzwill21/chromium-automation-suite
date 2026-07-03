@@ -15,7 +15,7 @@
             color: #f8fafc;
             margin: 0;
             padding: 16px;
-            width: 340px;
+            width: 350px;
         }
 
         .header {
@@ -51,7 +51,7 @@
             line-height: 1.4;
         }
 
-        label {
+        label.section-label {
             display: block;
             font-size: 11px;
             font-weight: 600;
@@ -69,13 +69,54 @@
             background: #0f172a;
             color: #f8fafc;
             font-size: 13px;
-            margin-bottom: 12px;
+            margin-bottom: 10px;
             outline: none;
             cursor: pointer;
         }
 
         select:focus {
             border-color: #38bdf8;
+        }
+
+        .options-panel {
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 8px 10px;
+            margin-bottom: 12px;
+        }
+
+        .options-panel summary {
+            font-size: 11px;
+            font-weight: 600;
+            color: #cbd5e1;
+            cursor: pointer;
+            user-select: none;
+            letter-spacing: 0.3px;
+        }
+
+        .options-grid {
+            display: grid;
+            gap: 6px;
+            margin-top: 8px;
+            padding-top: 8px;
+            border-top: 1px solid #1e293b;
+        }
+
+        .opt-item {
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            font-size: 11.5px;
+            color: #cbd5e1;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .opt-item input[type="checkbox"] {
+            accent-color: #38bdf8;
+            margin: 0;
+            cursor: pointer;
         }
 
         .btn-row {
@@ -129,6 +170,7 @@
         .stats {
             display: none;
             justify-content: space-between;
+            gap: 8px;
             font-size: 11px;
             color: #94a3b8;
             background: rgba(15, 23, 42, 0.7);
@@ -181,11 +223,11 @@
 <body>
     <div class="header">
         <h2>HTML Extractor Pro</h2>
-        <span class="badge">v2.4</span>
+        <span class="badge">v2.5</span>
     </div>
     <p class="subtitle">Extract offline Single-File HTML, full DOM, clean HTML, AI Markdown, ARIA YAML, JSON metadata, or pick selectors.</p>
 
-    <label for="modeSelect">Extraction Format</label>
+    <label class="section-label" for="modeSelect">Extraction Format</label>
     <select id="modeSelect">
         <option value="offline-html">Offline Archive (Single-File HTML + CSS/Images/Fonts)</option>
         <option value="full-dom">Full DOM HTML (Shadow DOM + Inputs + Iframes)</option>
@@ -194,6 +236,18 @@
         <option value="aria-snapshot">ARIA Snapshot (YAML Tree for AI / Playwright)</option>
         <option value="json-meta">Page Metadata &amp; Structure (JSON)</option>
     </select>
+
+    <details id="offlineOptionsPanel" class="options-panel">
+        <summary>Offline Archive Options</summary>
+        <div class="options-grid">
+            <label class="opt-item"><input type="checkbox" id="optNeutralizeIframes" checked> Neutralize external iframes (0 network leaks)</label>
+            <label class="opt-item"><input type="checkbox" id="optPruneFonts" checked> Prune unused font subsets (smaller file)</label>
+            <label class="opt-item"><input type="checkbox" id="optInlineDataAssets" checked> Inline data-* image attrs (lightboxes/lazy)</label>
+            <label class="opt-item"><input type="checkbox" id="optCompressImages"> Compress large images (&gt;150KB → WebP)</label>
+            <label class="opt-item"><input type="checkbox" id="optOfflineInteractive"> Offline UI shim (tabs, filters, poster modals)</label>
+            <label class="opt-item"><input type="checkbox" id="optKeepScripts"> Keep &amp; inline same-origin scripts</label>
+        </div>
+    </details>
 
     <div class="btn-row">
         <button id="downloadBtn" class="btn-primary">Download</button>
