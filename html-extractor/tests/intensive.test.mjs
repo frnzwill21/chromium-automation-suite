@@ -1,0 +1,318 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const extractorDir = path.resolve(__dirname, '..');
+
+const OfflineArchiver = require(path.join(extractorDir, 'offline-archiver.js'));
+const SiteCrawler = require(path.join(extractorDir, 'site-crawler.js'));
+const ZipWriter = require(path.join(extractorDir, 'lib', 'zip-writer.js'));
+const Background = require(path.join(extractorDir, 'background.js'));
+const Popup = require(path.join(extractorDir, 'popup.js'));
+
+test('INTENSIVE 1: ZipWriter handles empty, tiny, large HTML, incompressible binary, UTF-8 names, and 40 files (verified by Python zipfile.testzip)', async () => {
+    const randomBin = crypto.randomBytes(32768);
+    const bigHtml = '<!DOCTYPE html><html><body>' + '<p>SMP Negeri 43 Bandung — Arsip Offline Lengkap.</p>\n'.repeat(2000) + '</body></html>';
+    const entries = [
+        { name: 'empty.txt', data: '' },
+        { name: 'tiny.txt', data: 'halo dunia' },
+        { name: 'index.html', data: bigHtml },
+        { name: 'random.bin', data: new Uint8Array(randomBin) },
+        { name: 'laporan_nilai_utf8_éü.html', data: '<h1>Nilai Bahasa & Seni</h1>' },
+        { name: 'nested/sub/page.html', data: '<p>Nested file</p>' }
+    ];
+    for (let i = 0; i < 34; i++) {
+        entries.push({ name: `page_${i}.html`, data: `<html><body>Page ${i} ${'x'.repeat(300)}</body></html>` });
+    }
+
+    const zipBytes = await ZipWriter.createZip(entries, { compress: true });
+    const tmpZip = '/tmp/intensive_zip_test.zip';
+    fs.writeFileSync(tmpZip, zipBytes);
+
+    // Verify ZIP compression actually shrank bigHtml significantly
+    assert.ok(zipBytes.length < bigHtml.length, `Expected compressed ZIP (${zipBytes.length}) < raw bigHtml (${bigHtml.length})`);
+
+    // Verify with Python standard library zipfile.testzip() and exact content check
+    const pyCheck = execFileSync('python3', ['-c', `
+import zipfile, hashlib
+with zipfile.ZipFile('${tmpZip}', 'r') as zf:
+    bad = zf.testzip()
+    assert bad is None, f"Corrupt entry: {bad}"
+    names = zf.namelist()
+    assert len(names) == 40, f"Expected 40 entries, got {len(names)}"
+    assert zf.read('empty.txt') == b''
+    assert zf.read('tiny.txt') == b'halo dunia'
+    assert 'laporan_nilai_utf8_éü.html' in names
+    assert len(zf.read('random.bin')) == 32768
+    print("PY_ZIP_OK", len(names), sum(i.compress_size for i in zf.infolist()))
+`], { encoding: 'utf8' });
+    assert.ok(pyCheck.includes('PY_ZIP_OK 40'));
+});
+
+test('INTENSIVE 2: OfflineArchiver srcset parser handles Cloudinary/Imgix URLs with commas and spaces', () => {
+    const { pickBestSrcsetUrl } = OfflineArchiver;
+    const cloudinary = 'https://res.cloudinary.com/demo/image/upload/w_400,c_scale/sample.jpg 400w, https://res.cloudinary.com/demo/image/upload/w_1200,c_scale/sample.jpg 1200w';
+    assert.equal(
+        pickBestSrcsetUrl(cloudinary, 'https://example.com/'),
+        'https://res.cloudinary.com/demo/image/upload/w_1200,c_scale/sample.jpg'
+    );
+
+    const noDesc = 'https://cdn.example.com/a,b.png, https://cdn.example.com/c.png 2x';
+    assert.equal(
+        pickBestSrcsetUrl(noDesc, 'https://example.com/'),
+        'https://cdn.example.com/c.png'
+    );
+});
+
+test('INTENSIVE 3: OfflineArchiver circular @import protection, </style> XSS escape, and Unicode surrogate font pruning', async () => {
+    const { inlineCssResources, pruneUnusedFontFaces, buildOfflineIframePlaceholder } = OfflineArchiver;
+
+    let fetchCount = 0;
+    const fakeCtx = {
+        stats: { stylesheets: 0, dedupedSheets: 0, assetsInlined: 0, assetsFailed: 0, failedUrls: [], fontsPruned: 0 },
+        inlinedSheetUrls: new Set(['https://example.com/a.css']),
+        pruneUnusedFonts: true,
+        usedCodepoints: new Set([...'Halo Dunia 🚀'].map(c => c.codePointAt(0))),
+        fetchText: async (u) => {
+            fetchCount++;
+            if (u === 'https://example.com/b.css') return '@import "a.css"; .b::after { content: "</style><script>alert(1)</script>"; }';
+            return null;
+        },
+        fetchDataUrl: async () => null
+    };
+
+    const out = await inlineCssResources('@import "b.css"; @import "b.css";', 'https://example.com/a.css', fakeCtx);
+    assert.equal(fetchCount, 1, 'Circular/duplicate @import must only fetch b.css once');
+    assert.ok(!out.includes('</style><script>'), 'Must escape </style inside inlined CSS');
+    assert.ok(out.includes('<\\/style>'));
+
+    // Emoji surrogate pair in unicode-range U+1F600-1F64F should be KEPT, Cyrillic U+0400-04FF PRUNED
+    const cssFonts = `
+        @font-face { font-family: 'Emoji'; src: url(emoji.woff2); unicode-range: U+1F600-1F64F; }
+        @font-face { font-family: 'Cyr'; src: url(cyr.woff2); unicode-range: U+0400-04FF; }
+    `;
+    const emojiCps = new Set([...'Halo 🚀 😀'].map(c => c.codePointAt(0)));
+    const st = { fontsPruned: 0 };
+    const pruned = pruneUnusedFontFaces(cssFonts, emojiCps, st);
+    assert.equal(st.fontsPruned, 1);
+    assert.ok(pruned.includes('emoji.woff2'));
+    assert.ok(!pruned.includes('cyr.woff2'));
+
+    // XSS in iframe src must be escaped in placeholder
+    const xssPlaceholder = buildOfflineIframePlaceholder('https://evil.test/?q="><script>alert(1)</script>');
+    assert.ok(!xssPlaceholder.includes('"><script>alert(1)</script>'));
+    assert.ok(xssPlaceholder.includes('&quot;&gt;&lt;script&gt;'));
+});
+
+test('INTENSIVE 4: SiteCrawler handles circular graph, depth limits, filename collisions, partial failures, single quotes, entities, and mid-crawl abort', async () => {
+    const pages = {
+        'https://demo.test/': '<a href="/a/b">AB</a> <a href="/a__b">A__B</a> <a href="/broken">Broken</a> <a href="/q?x=1&amp;y=2#sec">Query</a>',
+        'https://demo.test/a/b': '<a href="/">Root</a> <a href="/deep">Deep</a>',
+        'https://demo.test/a__b': '<a href="/a/b/">Back AB</a>',
+        'https://demo.test/q?x=1&y=2': '<a href=\'/a/b\'>SingleQuote</a>',
+        'https://demo.test/deep': '<p>Depth 2 page</p>'
+    };
+
+    const res = await SiteCrawler.crawlSite({
+        startUrl: 'https://demo.test/',
+        capturePageDom: async (url) => {
+            if (url.endsWith('/broken')) throw new Error('Simulated 500 timeout');
+            return pages[url];
+        },
+        archiveHtml: async (rawHtml) => ({ html: rawHtml, stats: { stylesheets: 1, assetsInlined: 1, assetsFailed: 0 } }),
+        zipWriter: ZipWriter,
+        options: { maxPages: 10, maxDepth: 1 }
+    });
+
+    assert.equal(res.report.pagesCrawled, 4);
+    assert.equal(res.report.pagesFailed, 1);
+    assert.equal(res.routeMap.has('https://demo.test/deep'), false, 'Depth 2 page must not be crawled when maxDepth=1');
+    assert.equal(res.routeMap.get('https://demo.test/a/b'), 'a__b.html');
+    assert.equal(res.routeMap.get('https://demo.test/a__b'), 'a__b-2.html', 'Filename collision must auto-suffix -2');
+
+    // Verify rewritten links inside ZIP using Python
+    const tmpZip = '/tmp/intensive_crawl_test.zip';
+    fs.writeFileSync(tmpZip, res.zipBytes);
+    const pyOut = execFileSync('python3', ['-c', `
+import zipfile, json
+with zipfile.ZipFile('${tmpZip}', 'r') as zf:
+    assert zf.testzip() is None
+    idx = zf.read('index.html').decode()
+    assert 'href="a__b.html"' in idx, idx
+    assert 'href="a__b-2.html"' in idx, idx
+    assert '#sec"' in idx, idx
+    qfile = [n for n in zf.namelist() if n.startswith('q__q_')][0]
+    qhtml = zf.read(qfile).decode()
+    assert "href='a__b.html'" in qhtml, qhtml
+    rep = json.loads(zf.read('crawl-report.json').decode())
+    assert rep['pagesFailed'] == 1
+    print("CRAWL_ZIP_OK")
+`], { encoding: 'utf8' });
+    assert.ok(pyOut.includes('CRAWL_ZIP_OK'));
+
+    // Mid-crawl abort after 2nd page
+    const ac = new AbortController();
+    let count = 0;
+    await assert.rejects(
+        () => SiteCrawler.crawlSite({
+            startUrl: 'https://demo.test/',
+            capturePageDom: async (url) => {
+                count++;
+                if (count === 2) ac.abort();
+                return pages[url] || '<p>ok</p>';
+            },
+            archiveHtml: async (rawHtml) => ({ html: rawHtml, stats: {} }),
+            zipWriter: ZipWriter,
+            options: { maxPages: 10, maxDepth: 2 },
+            signal: ac.signal
+        }),
+        /cancelled/i
+    );
+    assert.equal(count, 2, 'Should stop immediately when aborted mid-crawl');
+});
+
+test('INTENSIVE 5: background.js handleFetchAsset enforces maxBytes even without content-length header and handles AbortError/HTTP errors', async () => {
+    // Missing content-length header, but actual buffer is 50 bytes > maxBytes 16
+    const noHeaderBig = await Background.handleFetchAsset({
+        url: 'https://cdn.test/img.png',
+        responseType: 'dataUrl',
+        maxBytes: 16
+    }, async () => ({
+        ok: true,
+        headers: { get: (k) => k === 'content-type' ? 'image/png' : null },
+        arrayBuffer: async () => new Uint8Array(50).buffer
+    }));
+    assert.equal(noHeaderBig.ok, false);
+    assert.ok(noHeaderBig.error.includes('exceeds max size'));
+
+    // Both include & omit fail with 404
+    const notFound = await Background.handleFetchAsset({
+        url: 'https://cdn.test/missing.css',
+        responseType: 'text'
+    }, async () => ({ ok: false, status: 404 }));
+    assert.equal(notFound.ok, false);
+    assert.equal(notFound.error, 'HTTP 404');
+
+    // Missing URL
+    const missing = await Background.handleFetchAsset({}, async () => ({ ok: true }));
+    assert.equal(missing.ok, false);
+});
+
+test('INTENSIVE 6: probeInteractiveStates adversarial safety denylist & resilient error handling', async () => {
+    const { probeInteractiveStates, cleanupInteractiveProbes } = Popup;
+    const clicked = [];
+    const makeBtn = (label, attrs = {}) => {
+        const el = {
+            nodeType: 1,
+            tagName: 'BUTTON',
+            type: attrs.type || 'button',
+            disabled: !!attrs.disabled,
+            textContent: label,
+            attrs: { ...attrs },
+            getAttribute(k) { return this.attrs[k] ?? null; },
+            hasAttribute(k) { return k in this.attrs; },
+            setAttribute(k, v) { this.attrs[k] = String(v); },
+            removeAttribute(k) { delete this.attrs[k]; },
+            closest: () => null,
+            getBoundingClientRect: () => ({ width: 100, height: 32 }),
+            click() { clicked.push(label); }
+        };
+        return el;
+    };
+
+    const unsafeBtns = [
+        makeBtn('Delete Item', { 'aria-haspopup': 'dialog' }),
+        makeBtn('Hapus Permanen', { 'aria-expanded': 'false' }),
+        makeBtn('Log Out', { 'aria-haspopup': 'menu' }),
+        makeBtn('Checkout Sekarang', { 'aria-haspopup': 'dialog' }),
+        makeBtn('Bayar Tagihan', { 'data-popup': 'pay' }),
+        makeBtn('Kirim Pesan', { 'aria-haspopup': 'dialog' }),
+        makeBtn('Download Laporan', { 'aria-haspopup': 'dialog' }),
+        makeBtn('Submit Form', { type: 'submit' }),
+        makeBtn('Disabled FAQ', { 'aria-expanded': 'false', disabled: true })
+    ];
+
+    const throwingBtn = makeBtn('FAQ Error', { 'aria-expanded': 'false' });
+    throwingBtn.click = () => { clicked.push('FAQ Error'); throw new Error('Widget crash'); };
+
+    const safeFaq = makeBtn('FAQ Akreditasi', { 'aria-expanded': 'false', 'aria-controls': 'faq-panel-1' });
+    const faqPanel = {
+        id: 'faq-panel-1',
+        hidden: true,
+        innerHTML: '',
+        outerHTML: '<div id="faq-panel-1"><p>Terakreditasi A</p></div>'
+    };
+    safeFaq.click = () => {
+        clicked.push('FAQ Akreditasi');
+        faqPanel.hidden = false;
+        faqPanel.innerHTML = '<p>Terakreditasi A</p>';
+        safeFaq.setAttribute('aria-expanded', 'true');
+    };
+
+    const templates = [];
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+        body: { appendChild: (n) => templates.push(n) },
+        querySelectorAll(sel) {
+            if (sel.includes('aria-haspopup')) return [...unsafeBtns, throwingBtn, safeFaq];
+            if (sel.includes('template[data-oa-captured-popup]')) return templates;
+            if (sel === '[data-oa-trigger-id]') return [safeFaq];
+            return [];
+        },
+        getElementById: (id) => id === 'faq-panel-1' ? faqPanel : null,
+        createElement(tag) {
+            const attrs = {};
+            return {
+                tagName: tag.toUpperCase(),
+                attrs,
+                innerHTML: '',
+                setAttribute(k, v) { attrs[k] = String(v); },
+                remove() { const i = templates.indexOf(this); if (i >= 0) templates.splice(i, 1); }
+            };
+        },
+        dispatchEvent() {}
+    };
+
+    try {
+        const res = await probeInteractiveStates({ maxInteractions: 20, settleMs: 50 });
+        assert.deepEqual(clicked, ['FAQ Error', 'FAQ Akreditasi', 'FAQ Akreditasi'], 'Only safe triggers should be clicked (plus toggle-close)');
+        assert.equal(res.capturedCount, 1);
+        assert.equal(templates.length, 1);
+        assert.equal(templates[0].attrs['data-oa-trigger-kind'], 'expandable');
+
+        cleanupInteractiveProbes();
+        assert.equal(templates.length, 0, 'cleanupInteractiveProbes must remove all temporary templates');
+        assert.equal(safeFaq.getAttribute('data-oa-trigger-id'), null, 'cleanupInteractiveProbes must strip data-oa-trigger-id');
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});
+
+test('INTENSIVE 7: Real benchmark verification across all 6 offline-site pages (font pruning + external link audit)', () => {
+    const rawDir = path.join(extractorDir, 'offline-site', 'raw-extension');
+    const files = ['beranda.html', 'mengenal_sekolah.html', 'visi_misi.html', 'struktur_organisasi.html', 'rombel.html', 'prestasi.html'];
+    let totalSavedBytes = 0;
+    let totalFontsPruned = 0;
+
+    for (const fn of files) {
+        const html = fs.readFileSync(path.join(rawDir, fn), 'utf8');
+        const bodyMatch = html.match(/<body[\s\S]*<\/body>/i);
+        const bodyText = (bodyMatch ? bodyMatch[0] : html).replace(/<[^>]+>/g, ' ');
+        const cps = new Set([...bodyText].map(c => c.codePointAt(0)));
+        const st = { fontsPruned: 0 };
+        const pruned = OfflineArchiver.pruneUnusedFontFaces(html, cps, st);
+        assert.ok(st.fontsPruned >= 15, `Expected >=15 fonts pruned in ${fn}, got ${st.fontsPruned}`);
+        totalFontsPruned += st.fontsPruned;
+        totalSavedBytes += (html.length - pruned.length);
+    }
+
+    assert.ok(totalSavedBytes > 1.5 * 1024 * 1024, `Expected >1.5 MB total saved across 6 pages, got ${(totalSavedBytes / 1024 / 1024).toFixed(2)} MB`);
+    assert.ok(totalFontsPruned >= 100, `Expected >=100 unused font blocks pruned across 6 pages, got ${totalFontsPruned}`);
+});

@@ -79,14 +79,25 @@
     function pickBestSrcsetUrl(srcset, baseUrl) {
         if (!srcset || typeof srcset !== 'string') return null;
         const candidates = [];
-        for (const rawPart of srcset.split(',')) {
-            const part = rawPart.trim();
-            if (!part) continue;
-            const tokens = part.split(/\s+/);
-            const resolved = resolveUrl(tokens[0], baseUrl);
+        const entryRe = /([^\s,][^\s]*?)(?:\s+(\d+(?:\.\d+)?[wx]))?(?=\s*,\s*|\s*$)/gi;
+        const tokens = srcset.trim().split(/\s+/);
+        let i = 0;
+        while (i < tokens.length) {
+            let rawUrl = tokens[i];
+            let desc = '';
+            if (rawUrl.endsWith(',')) {
+                rawUrl = rawUrl.replace(/,+$/, '');
+                i++;
+            } else if (i + 1 < tokens.length && /^\d+(?:\.\d+)?[wx],?$/i.test(tokens[i + 1])) {
+                desc = tokens[i + 1].replace(/,+$/, '');
+                i += 2;
+            } else {
+                rawUrl = rawUrl.replace(/,+$/, '');
+                i++;
+            }
+            const resolved = resolveUrl(rawUrl, baseUrl);
             if (!resolved) continue;
             let score = 1;
-            const desc = tokens[1] || '';
             const wMatch = desc.match(/^(\d+(?:\.\d+)?)w$/i);
             const xMatch = desc.match(/^(\d+(?:\.\d+)?)x$/i);
             if (wMatch) score = parseFloat(wMatch[1]);
@@ -442,15 +453,17 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
                 await runPool(imports, 8, async (imp) => {
                     if (ctx.inlinedSheetUrls && ctx.inlinedSheetUrls.has(imp.resolved)) {
                         ctx.stats.dedupedSheets = (ctx.stats.dedupedSheets || 0) + 1;
-                        replacements.set(imp.full, '');
+                        if (!replacements.has(imp.full)) replacements.set(imp.full, '');
                         return;
                     }
+                    ctx.inlinedSheetUrls?.add(imp.resolved);
                     const importedCss = await ctx.fetchText(imp.resolved);
                     if (importedCss !== null) {
-                        ctx.inlinedSheetUrls?.add(imp.resolved);
                         ctx.stats.stylesheets++;
                         const inlined = await inlineCssResources(importedCss, imp.resolved, ctx, depth + 1);
                         replacements.set(imp.full, imp.media ? `@media ${imp.media} {\n${inlined}\n}` : inlined);
+                    } else {
+                        ctx.inlinedSheetUrls?.delete(imp.resolved);
                     }
                 });
                 for (const [needle, rep] of replacements.entries()) {
@@ -575,9 +588,12 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
                     linkEl.remove();
                     return;
                 }
-                const cssText = await ctx.fetchText(absHref);
-                if (cssText === null) return;
                 ctx.inlinedSheetUrls.add(absHref);
+                const cssText = await ctx.fetchText(absHref);
+                if (cssText === null) {
+                    ctx.inlinedSheetUrls.delete(absHref);
+                    return;
+                }
                 ctx.stats.stylesheets++;
                 const inlinedCss = await inlineCssResources(cssText, absHref, ctx, 0);
                 const styleEl = doc.createElement('style');

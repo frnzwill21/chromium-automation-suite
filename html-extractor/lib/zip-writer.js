@@ -28,34 +28,44 @@
     }
 
     async function tryDeflateRaw(bytes) {
-        if (typeof CompressionStream === 'undefined' || bytes.length < 128) {
-            return null;
+        if (bytes.length < 128) return null;
+        if (typeof CompressionStream !== 'undefined') {
+            try {
+                const cs = new CompressionStream('deflate-raw');
+                const writer = cs.writable.getWriter();
+                const reader = cs.readable.getReader();
+                const writePromise = writer.write(bytes).then(() => writer.close());
+                const chunks = [];
+                let total = 0;
+                const readPromise = (async () => {
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        chunks.push(value);
+                        total += value.length;
+                    }
+                })();
+                await Promise.all([writePromise, readPromise]);
+                if (total >= bytes.length) return null;
+                const out = new Uint8Array(total);
+                let offset = 0;
+                for (const c of chunks) {
+                    out.set(c, offset);
+                    offset += c.length;
+                }
+                return out;
+            } catch (e) {}
         }
-        try {
-            const cs = new CompressionStream('deflate-raw');
-            const writer = cs.writable.getWriter();
-            writer.write(bytes);
-            writer.close();
-            const chunks = [];
-            const reader = cs.readable.getReader();
-            let total = 0;
-            while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                chunks.push(value);
-                total += value.length;
-            }
-            if (total >= bytes.length) return null;
-            const out = new Uint8Array(total);
-            let offset = 0;
-            for (const c of chunks) {
-                out.set(c, offset);
-                offset += c.length;
-            }
-            return out;
-        } catch (e) {
-            return null;
+        if (typeof require === 'function') {
+            try {
+                const zlib = require('zlib');
+                const deflated = zlib.deflateRawSync(bytes);
+                if (deflated && deflated.length < bytes.length) {
+                    return new Uint8Array(deflated.buffer, deflated.byteOffset, deflated.byteLength);
+                }
+            } catch (e) {}
         }
+        return null;
     }
 
     function dosDateTime(date = new Date()) {
