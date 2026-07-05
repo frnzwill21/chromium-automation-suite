@@ -161,9 +161,9 @@ function makeEl(tag, attrs = {}, children = [], props = {}) {
     return el;
 }
 
-test('manifest.json is v2.6.0 with tabs permission, site-crawl mode, zip-writer, and crawler UI', () => {
+test('manifest.json is v2.7.0 with tabs permission, site-crawl mode, zip-writer, and crawler UI', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(extractorDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '2.6.0');
+    assert.equal(manifest.version, '2.7.0');
     assert.ok(!manifest.permissions.includes('clipboardWrite'));
     assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'scripting', 'downloads', 'sidePanel', 'storage']);
     assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
@@ -178,7 +178,8 @@ test('manifest.json is v2.6.0 with tabs permission, site-crawl mode, zip-writer,
     assert.ok(popupHtml.includes('id="offlineOptionsPanel"'));
     assert.ok(popupHtml.includes('id="crawlOptionsPanel"'));
     assert.ok(popupHtml.includes('id="cancelBtn"'));
-    assert.ok(popupHtml.includes('>v2.6<'));
+    assert.ok(popupHtml.includes('>v2.7<'));
+    assert.ok(popupHtml.includes('id="optProbeInteractive"'));
 
     const sidepanelHtml = fs.readFileSync(path.join(extractorDir, 'sidepanel.html'), 'utf8');
     assert.ok(sidepanelHtml.includes('data-ui-context="sidepanel"'));
@@ -771,4 +772,69 @@ test('SiteCrawler.crawlSite crawls discovered routes, rewrites local links, buil
         }),
         /cancelled/i
     );
+});
+
+
+test('v2.7.0 Interactive State & Popup Harvester: safe trigger filtering, popup capture, and offline shim replay', async () => {
+    const { probeInteractiveStates } = popupExports;
+    const shim = OfflineArchiver.buildOfflineInteractiveShim();
+    assert.ok(shim.includes('initCapturedPopups'));
+    assert.ok(shim.includes('data-oa-trigger-id'));
+    assert.ok(shim.includes('data-oa-captured-popup'));
+
+    // Build a minimal DOM mock with 1 safe popup trigger, 1 destructive button ("Hapus"), and 1 external link
+    const appendedTemplates = [];
+    const popups = [];
+    const safeBtn = makeEl('button', { 'aria-haspopup': 'dialog', 'aria-label': 'Lihat Detail' }, [makeText('Detail')]);
+    safeBtn.setAttribute = (k, v) => { safeBtn.attributes.push({ name: k, value: String(v) }); };
+    safeBtn.click = () => {
+        popups.push({
+            outerHTML: '<div role="dialog"><h3>Popup Detail</h3><img src="assets/poster.jpg"></div>',
+            querySelector: () => null
+        });
+    };
+
+    const dangerBtn = makeEl('button', { 'aria-haspopup': 'dialog' }, [makeText('Hapus Akun')]);
+    let dangerClicked = false;
+    dangerBtn.click = () => { dangerClicked = true; };
+
+    const extLink = makeEl('a', { href: 'https://external.test', 'aria-expanded': 'false' }, [makeText('External')]);
+    let extClicked = false;
+    extLink.click = () => { extClicked = true; };
+
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+        body: {
+            appendChild(node) { appendedTemplates.push(node); }
+        },
+        querySelectorAll(sel) {
+            if (sel.includes('aria-haspopup')) return [safeBtn, dangerBtn, extLink];
+            if (sel.includes('role="dialog"')) return [...popups];
+            return [];
+        },
+        getElementById: () => null,
+        createElement(tag) {
+            const attrs = {};
+            return {
+                tagName: tag.toUpperCase(),
+                attrs,
+                innerHTML: '',
+                setAttribute(k, v) { attrs[k] = String(v); }
+            };
+        },
+        dispatchEvent() {}
+    };
+
+    try {
+        const res = await probeInteractiveStates({ maxInteractions: 10, settleMs: 50 });
+        assert.equal(dangerClicked, false, 'Destructive button must NEVER be clicked');
+        assert.equal(extClicked, false, 'External navigation link must NEVER be clicked');
+        assert.equal(res.triggersProbed, 1);
+        assert.equal(res.capturedCount, 1);
+        assert.equal(appendedTemplates.length, 1);
+        assert.equal(appendedTemplates[0].attrs['data-oa-trigger-kind'], 'popup');
+        assert.ok(appendedTemplates[0].innerHTML.includes('Popup Detail'));
+    } finally {
+        globalThis.document = prevDoc;
+    }
 });

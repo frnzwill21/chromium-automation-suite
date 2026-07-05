@@ -138,6 +138,7 @@ const DEFAULT_OFFLINE_OPTIONS = {
     pruneUnusedFonts: true,
     inlineDataAssets: true,
     compressImages: false,
+    probeInteractive: false,
     offlineInteractive: false,
     keepScripts: false
 };
@@ -275,20 +276,36 @@ function sleepWithAbort(ms, signal) {
     });
 }
 
-function createBackgroundTabCapturer(startTab, settleMs = 1200, signal = null) {
+function createBackgroundTabCapturer(startTab, settleMs = 1200, signal = null, probeInteractive = false) {
     let workerTabId = null;
 
     async function capturePageDom(url, isStartTab) {
         if (signal?.aborted) throw new Error('Site crawl cancelled by user.');
         if (isStartTab && startTab?.id) {
-            const res = await chrome.scripting.executeScript({
-                target: { tabId: startTab.id },
-                func: extractFullDOM,
-                args: [false]
-            });
-            const html = res?.[0]?.result;
-            if (!html) throw new Error(`Failed to capture DOM for ${url}`);
-            return html;
+            if (probeInteractive) {
+                await chrome.scripting.executeScript({
+                    target: { tabId: startTab.id },
+                    func: probeInteractiveStates,
+                    args: [{ maxInteractions: 20, settleMs: 250 }]
+                });
+            }
+            try {
+                const res = await chrome.scripting.executeScript({
+                    target: { tabId: startTab.id },
+                    func: extractFullDOM,
+                    args: [false]
+                });
+                const html = res?.[0]?.result;
+                if (!html) throw new Error(`Failed to capture DOM for ${url}`);
+                return html;
+            } finally {
+                if (probeInteractive) {
+                    await chrome.scripting.executeScript({
+                        target: { tabId: startTab.id },
+                        func: cleanupInteractiveProbes
+                    }).catch(() => {});
+                }
+            }
         }
 
         if (workerTabId === null) {
@@ -301,6 +318,13 @@ function createBackgroundTabCapturer(startTab, settleMs = 1200, signal = null) {
         await waitForTabComplete(workerTabId, 20000, signal);
         await sleepWithAbort(settleMs, signal);
 
+        if (probeInteractive) {
+            await chrome.scripting.executeScript({
+                target: { tabId: workerTabId },
+                func: probeInteractiveStates,
+                args: [{ maxInteractions: 20, settleMs: 250 }]
+            });
+        }
         const res = await chrome.scripting.executeScript({
             target: { tabId: workerTabId },
             func: extractFullDOM,
@@ -327,7 +351,10 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
         const backgroundFetch = createBackgroundAssetFetcher();
         const mergedOpts = { ...DEFAULT_OFFLINE_OPTIONS, ...(offlineOptions || {}), ...(crawlOptions || {}) };
         const settleMs = Math.max(0, Number(crawlOptions?.settleMs ?? 1200));
-        const capturer = createBackgroundTabCapturer(tab, settleMs, signal);
+        if (mergedOpts.probeInteractive && !mergedOpts.keepScripts) {
+            mergedOpts.offlineInteractive = true;
+        }
+        const capturer = createBackgroundTabCapturer(tab, settleMs, signal, !!mergedOpts.probeInteractive);
         try {
             const result = await SiteCrawler.crawlSite({
                 startUrl: tab.url,
@@ -361,16 +388,39 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
     }
 
     if (mode === 'offline-html') {
-        onProgress?.('Capturing full DOM...');
-        const results = await chrome.scripting.executeScript({
-            target: { tabId: tab.id },
-            func: extractFullDOM,
-            args: [false]
-        });
-        const rawHtml = results?.[0]?.result;
+        const mergedOpts = { ...DEFAULT_OFFLINE_OPTIONS, ...(offlineOptions || {}) };
+        if (mergedOpts.probeInteractive && !mergedOpts.keepScripts) {
+            mergedOpts.offlineInteractive = true;
+        }
+        let probeSummary = null;
+        if (mergedOpts.probeInteractive) {
+            onProgress?.('Probing expandables & popups...');
+            const probeRes = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: probeInteractiveStates,
+                args: [{ maxInteractions: 20, settleMs: 250 }]
+            });
+            probeSummary = probeRes?.[0]?.result || null;
+        }
+        let rawHtml = null;
+        try {
+            onProgress?.('Capturing full DOM...');
+            const results = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: extractFullDOM,
+                args: [false]
+            });
+            rawHtml = results?.[0]?.result;
+        } finally {
+            if (mergedOpts.probeInteractive) {
+                await chrome.scripting.executeScript({
+                    target: { tabId: tab.id },
+                    func: cleanupInteractiveProbes
+                }).catch(() => {});
+            }
+        }
         if (!rawHtml) throw new Error('Failed to capture DOM.');
         const backgroundFetch = createBackgroundAssetFetcher();
-        const mergedOpts = { ...DEFAULT_OFFLINE_OPTIONS, ...(offlineOptions || {}) };
         const archived = await OfflineArchiver.archiveDocumentHtml(rawHtml, tab.url, {
             ...mergedOpts,
             onProgress,
@@ -379,6 +429,8 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
         });
         const st = archived.stats;
         const parts = [`${st.stylesheets} CSS`, `${st.assetsInlined} assets`];
+        if (st.popupsArchived > 0) parts.push(`${st.popupsArchived} popups/states`);
+        else if (probeSummary?.capturedCount > 0) parts.push(`${probeSummary.capturedCount} popups/states`);
         if (st.fontsPruned > 0) parts.push(`${st.fontsPruned} fonts pruned`);
         if (st.iframesNeutralized > 0) parts.push(`${st.iframesNeutralized} iframe`);
         if (st.assetsFailed > 0) parts.push(`${st.assetsFailed} failed`);
@@ -521,6 +573,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         pruneUnusedFonts: document.getElementById('optPruneFonts'),
         inlineDataAssets: document.getElementById('optInlineDataAssets'),
         compressImages: document.getElementById('optCompressImages'),
+        probeInteractive: document.getElementById('optProbeInteractive'),
         offlineInteractive: document.getElementById('optOfflineInteractive'),
         keepScripts: document.getElementById('optKeepScripts')
     };
@@ -1773,6 +1826,188 @@ function extractAriaSnapshot() {
     };
 }
 
+
+async function probeInteractiveStates(options = {}) {
+    const maxInteractions = Math.max(1, Math.min(40, Number(options.maxInteractions) || 20));
+    const settleMs = Math.max(50, Math.min(2000, Number(options.settleMs) || 250));
+    const UNSAFE_TRIGGER_RE = /\b(delete|hapus|remove|logout|log out|sign out|keluar|submit|kirim|bayar|pay|checkout|order|pesan|buy|beli|purchase|save|simpan|reset|confirm|konfirmasi|download|unduh|unsubscribe|deactivate)\b/i;
+    const TRIGGER_SELECTOR = [
+        'details:not([open]) > summary',
+        '[aria-expanded="false"]',
+        '[aria-haspopup="dialog"]',
+        '[aria-haspopup="menu"]',
+        '[aria-haspopup="listbox"]',
+        '[aria-haspopup="true"]',
+        '[role="tab"][aria-selected="false"]',
+        '[data-bs-toggle="modal"]',
+        '[data-bs-toggle="collapse"]',
+        '[data-bs-toggle="dropdown"]',
+        '[data-toggle="modal"]',
+        '[data-toggle="collapse"]',
+        '[data-modal-target]',
+        '[data-dialog-trigger]',
+        '[data-popup]'
+    ].join(', ');
+    const POPUP_SELECTOR = [
+        '[role="dialog"]',
+        '[role="alertdialog"]',
+        '[role="menu"]',
+        '[role="listbox"]',
+        'dialog[open]',
+        '[aria-modal="true"]',
+        '[data-radix-popper-content-wrapper]',
+        '[data-headlessui-state*="open"]',
+        '.modal.show',
+        '.popover.show',
+        '.dropdown-menu.show'
+    ].join(', ');
+
+    function isSafeTrigger(el) {
+        if (!el || el.nodeType !== 1) return false;
+        if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+        if (el.closest?.('[data-html-extractor-ui]')) return false;
+        const tag = el.tagName.toUpperCase();
+        if (tag === 'A') {
+            const href = (el.getAttribute('href') || '').trim();
+            if (href && !href.startsWith('#') && !/^javascript:/i.test(href)) return false;
+        }
+        if (tag === 'INPUT' && (el.type || '').toLowerCase() === 'submit') return false;
+        if (tag === 'BUTTON' && (el.type || '').toLowerCase() === 'submit' && !el.hasAttribute('aria-expanded') && !el.hasAttribute('aria-haspopup')) {
+            return false;
+        }
+        const label = ((el.getAttribute('aria-label') || '') + ' ' + (el.textContent || '')).replace(/\s+/g, ' ').trim();
+        if (label && UNSAFE_TRIGGER_RE.test(label)) return false;
+        if (typeof el.getBoundingClientRect === 'function') {
+            const r = el.getBoundingClientRect();
+            if (r.width === 0 || r.height === 0) return false;
+        }
+        return true;
+    }
+
+    function detectTriggerKind(el) {
+        if (el.tagName.toUpperCase() === 'SUMMARY') return 'expandable';
+        if (el.getAttribute('role') === 'tab' || el.hasAttribute('data-tab')) return 'tab';
+        if (el.hasAttribute('aria-haspopup') || el.hasAttribute('data-modal-target') || el.hasAttribute('data-dialog-trigger') || el.hasAttribute('data-popup') || el.getAttribute('data-bs-toggle') === 'modal' || el.getAttribute('data-toggle') === 'modal') {
+            return 'popup';
+        }
+        return 'expandable';
+    }
+
+    function sleep(ms) {
+        return new Promise(r => setTimeout(r, ms));
+    }
+
+    const candidates = Array.from(document.querySelectorAll(TRIGGER_SELECTOR)).filter(isSafeTrigger).slice(0, maxInteractions);
+    const items = [];
+    let counter = 0;
+
+    for (const trigger of candidates) {
+        const kind = detectTriggerKind(trigger);
+        const label = ((trigger.getAttribute('aria-label') || trigger.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 100);
+
+        // Native <details><summary>: open directly and keep open
+        if (trigger.tagName.toUpperCase() === 'SUMMARY' && trigger.parentElement?.tagName.toUpperCase() === 'DETAILS') {
+            trigger.parentElement.setAttribute('open', 'open');
+            items.push({ id: `oa-details-${++counter}`, kind: 'expandable', label, bytes: trigger.parentElement.innerHTML.length });
+            continue;
+        }
+
+        const beforePopups = new Set(Array.from(document.querySelectorAll(POPUP_SELECTOR)));
+        const controlsId = trigger.getAttribute('aria-controls') || (trigger.getAttribute('data-bs-target') || trigger.getAttribute('data-target') || '').replace(/^#/, '');
+        const controlsEl = controlsId ? document.getElementById(controlsId) : null;
+        const beforeControlsHtml = controlsEl ? controlsEl.innerHTML : null;
+        const addedRoots = new Set();
+
+        const observer = typeof MutationObserver === 'function'
+            ? new MutationObserver((mutations) => {
+                for (const m of mutations) {
+                    if (m.type === 'childList') {
+                        for (const node of m.addedNodes) {
+                            if (node && node.nodeType === 1 && !node.hasAttribute('data-oa-captured-popup') && !node.hasAttribute('data-html-extractor-ui')) {
+                                addedRoots.add(node);
+                            }
+                        }
+                    }
+                }
+            })
+            : null;
+
+        if (observer && document.body) {
+            observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open', 'class', 'style', 'aria-hidden', 'aria-expanded', 'data-state'] });
+        }
+
+        try {
+            trigger.click();
+        } catch (e) {
+            observer?.disconnect();
+            continue;
+        }
+
+        await sleep(settleMs);
+        observer?.disconnect();
+
+        // Collect revealed popup or expandable content
+        let capturedHtml = '';
+        let capturedKind = kind;
+
+        const afterPopups = Array.from(document.querySelectorAll(POPUP_SELECTOR)).filter(el => !beforePopups.has(el));
+        if (afterPopups.length > 0) {
+            capturedKind = 'popup';
+            capturedHtml = afterPopups.map(el => el.outerHTML).join('\n');
+        } else if (controlsEl && (controlsEl.innerHTML !== beforeControlsHtml || !controlsEl.hidden)) {
+            capturedHtml = controlsEl.outerHTML;
+        } else if (addedRoots.size > 0) {
+            const meaningful = Array.from(addedRoots).filter(el => el.isConnected && ((el.textContent || '').trim().length > 0 || el.querySelector?.('img, svg, form, ul, table')));
+            if (meaningful.length > 0) {
+                capturedHtml = meaningful.map(el => el.outerHTML).join('\n');
+            }
+        }
+
+        if (capturedHtml && capturedHtml.trim().length > 0 && document.body) {
+            const trigId = `oa-trig-${++counter}`;
+            trigger.setAttribute('data-oa-trigger-id', trigId);
+            trigger.setAttribute('data-oa-trigger-kind', capturedKind);
+
+            const tpl = document.createElement('template');
+            tpl.setAttribute('data-oa-captured-popup', trigId);
+            tpl.setAttribute('data-oa-trigger-kind', capturedKind);
+            tpl.setAttribute('data-oa-trigger-label', label);
+            tpl.innerHTML = capturedHtml;
+            document.body.appendChild(tpl);
+
+            items.push({ id: trigId, kind: capturedKind, label, bytes: capturedHtml.length });
+        }
+
+        // Safely close/restore the opened popup or toggle before moving to the next trigger
+        try {
+            if (typeof KeyboardEvent === 'function') {
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+            }
+            if (afterPopups.length > 0) {
+                const closeBtn = afterPopups[0].querySelector('[aria-label*="close" i], [aria-label*="tutup" i], .btn-close, [data-dismiss="modal"], [data-bs-dismiss="modal"]');
+                if (closeBtn && typeof closeBtn.click === 'function') closeBtn.click();
+            } else if (trigger.getAttribute('aria-expanded') === 'true') {
+                trigger.click();
+            }
+        } catch (e) {}
+        await sleep(60);
+    }
+
+    return {
+        triggersProbed: candidates.length,
+        capturedCount: items.length,
+        items
+    };
+}
+
+function cleanupInteractiveProbes() {
+    document.querySelectorAll('template[data-oa-captured-popup]').forEach(el => el.remove());
+    document.querySelectorAll('[data-oa-trigger-id]').forEach(el => {
+        el.removeAttribute('data-oa-trigger-id');
+        el.removeAttribute('data-oa-trigger-kind');
+    });
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         CLEAN_HTML_PURIFY_CONFIG,
@@ -1784,6 +2019,8 @@ if (typeof module !== 'undefined' && module.exports) {
         extractReadableArticle,
         extractAriaSnapshot,
         extractPageMetadata,
-        injectElementPicker
+        injectElementPicker,
+        probeInteractiveStates,
+        cleanupInteractiveProbes
     };
 }

@@ -240,8 +240,54 @@ function initPosters(){
     });
   });
 }
-if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){initTabs();initFilters();initPosters();});}
-else{initTabs();initFilters();initPosters();}
+function initCapturedPopups(){
+  var triggers=Array.from(document.querySelectorAll('[data-oa-trigger-id]'));
+  if(!triggers.length)return;
+  var modal=null;
+  function showPopup(tpl,label){
+    if(!modal){
+      modal=document.createElement('div');
+      modal.setAttribute('data-oa-runtime-modal','true');
+      modal.style.cssText='position:fixed;inset:0;z-index:2147483646;background:rgba(15,23,42,.78);display:flex;align-items:center;justify-content:center;padding:20px;';
+      modal.innerHTML='<div style="position:relative;max-width:92vw;max-height:88vh;overflow:auto;background:#fff;color:#0f172a;border-radius:12px;padding:18px;box-shadow:0 20px 60px rgba(0,0,0,.45)"><button type="button" data-oa-close="1" style="position:sticky;top:0;float:right;border:none;background:#e2e8f0;color:#0f172a;border-radius:6px;padding:4px 10px;cursor:pointer;font-weight:700">✕</button><div data-oa-modal-body="1"></div></div>';
+      modal.addEventListener('click',function(ev){if(ev.target===modal||ev.target.getAttribute('data-oa-close')==='1')modal.style.display='none';});
+      document.addEventListener('keydown',function(ev){if(ev.key==='Escape'&&modal)modal.style.display='none';});
+      document.body.appendChild(modal);
+    }
+    var body=modal.querySelector('[data-oa-modal-body="1"]');
+    body.innerHTML='';
+    body.appendChild(tpl.content.cloneNode(true));
+    modal.style.display='flex';
+  }
+  triggers.forEach(function(btn){
+    var id=btn.getAttribute('data-oa-trigger-id');
+    var kind=btn.getAttribute('data-oa-trigger-kind')||'popup';
+    var tpl=document.querySelector('template[data-oa-captured-popup="'+id+'"]');
+    if(!tpl)return;
+    btn.addEventListener('click',function(e){
+      e.preventDefault();
+      if(kind==='expandable'){
+        var existing=document.querySelector('[data-oa-inline-panel="'+id+'"]');
+        if(existing){
+          var open=existing.style.display==='none';
+          existing.style.display=open?'block':'none';
+          btn.setAttribute('aria-expanded',open?'true':'false');
+          return;
+        }
+        var box=document.createElement('div');
+        box.setAttribute('data-oa-inline-panel',id);
+        box.style.cssText='margin:8px 0;padding:10px;border:1px solid #cbd5e1;border-radius:8px;background:rgba(248,250,252,.96);';
+        box.appendChild(tpl.content.cloneNode(true));
+        btn.insertAdjacentElement('afterend',box);
+        btn.setAttribute('aria-expanded','true');
+      } else {
+        showPopup(tpl,tpl.getAttribute('data-oa-trigger-label')||'');
+      }
+    });
+  });
+}
+if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){initTabs();initFilters();initPosters();initCapturedPopups();});}
+else{initTabs();initFilters();initPosters();initCapturedPopups();}
 })();`;
     }
 
@@ -272,7 +318,8 @@ else{initTabs();initFilters();initPosters();}
             failedUrls: [],
             fontsPruned: 0,
             iframesNeutralized: 0,
-            dataAttrsInlined: 0
+            dataAttrsInlined: 0,
+            popupsArchived: 0
         };
 
         function recordFailure(url, reason) {
@@ -666,9 +713,16 @@ else{initTabs();initFilters();initPosters();}
             if (abs) f.setAttribute('action', abs);
         });
 
-        // Recurse into Declarative Shadow DOM templates
+        // Recurse into Declarative Shadow DOM templates & captured interactive popup/expandable templates
         const shadowTpls = Array.from(rootNode.querySelectorAll('template[shadowrootmode]'));
         for (const tpl of shadowTpls) {
+            if (tpl.content) {
+                await archiveRoot(tpl.content, doc, pageUrl, ctx, options);
+            }
+        }
+        const popupTpls = Array.from(rootNode.querySelectorAll('template[data-oa-captured-popup]'));
+        for (const tpl of popupTpls) {
+            ctx.stats.popupsArchived = (ctx.stats.popupsArchived || 0) + 1;
             if (tpl.content) {
                 await archiveRoot(tpl.content, doc, pageUrl, ctx, options);
             }
