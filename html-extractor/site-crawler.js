@@ -128,6 +128,77 @@
         );
     }
 
+    const MIME_EXT_MAP = {
+        'image/png': 'png',
+        'image/jpeg': 'jpg',
+        'image/jpg': 'jpg',
+        'image/webp': 'webp',
+        'image/gif': 'gif',
+        'image/svg+xml': 'svg',
+        'image/x-icon': 'ico',
+        'image/vnd.microsoft.icon': 'ico',
+        'image/avif': 'avif',
+        'font/woff2': 'woff2',
+        'font/woff': 'woff',
+        'font/ttf': 'ttf',
+        'font/otf': 'otf',
+        'application/font-woff2': 'woff2',
+        'application/font-woff': 'woff',
+        'application/vnd.ms-fontobject': 'eot'
+    };
+
+    function base64ToBytes(b64) {
+        if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+            const buf = Buffer.from(b64, 'base64');
+            return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+        }
+        const binary = atob(b64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
+    }
+
+    function hashBytesHex(bytes, zipWriter) {
+        if (zipWriter && typeof zipWriter.crc32 === 'function') {
+            return zipWriter.crc32(bytes).toString(16).padStart(8, '0');
+        }
+        let h = 2166136261;
+        for (let i = 0; i < bytes.length; i++) {
+            h ^= bytes[i];
+            h = Math.imul(h, 16777619) >>> 0;
+        }
+        return h.toString(16).padStart(8, '0');
+    }
+
+    function externalizeBase64Assets(html, assetRegistry, { minBase64Chars = 1024, zipWriter = global.ZipWriter } = {}) {
+        if (!html || typeof html !== 'string' || !assetRegistry) return { html, savedChars: 0, replacements: 0 };
+        let savedChars = 0;
+        let replacements = 0;
+        const dataUriRe = /data:([a-zA-Z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)/g;
+        const out = html.replace(dataUriRe, (full, rawMime, b64) => {
+            if (b64.length < minBase64Chars) return full;
+            const mime = rawMime.toLowerCase();
+            const ext = MIME_EXT_MAP[mime];
+            if (!ext) return full;
+            try {
+                const bytes = base64ToBytes(b64);
+                const hash = hashBytesHex(bytes, zipWriter);
+                const relPath = `assets/asset_${hash}_${bytes.length}.${ext}`;
+                if (!assetRegistry.has(relPath)) {
+                    assetRegistry.set(relPath, bytes);
+                }
+                savedChars += Math.max(0, full.length - relPath.length);
+                replacements++;
+                return relPath;
+            } catch (e) {
+                return full;
+            }
+        });
+        return { html: out, savedChars, replacements };
+    }
+
     async function crawlSite({
         startUrl,
         capturePageDom,
@@ -231,23 +302,31 @@
             });
         }
 
-        // Second pass: rewrite internal links across all crawled pages to point to local .html files
+        // Second pass: rewrite internal links & optionally externalize repeated Base64 assets into shared assets/ folder
         onProgress?.('Rewriting internal links for offline navigation...');
+        const useSharedAssets = options.sharedAssetsFolder !== false;
+        const assetRegistry = useSharedAssets ? new Map() : null;
         const zipEntries = [];
         const reportRoutes = [];
         let totalAssetsInlined = 0;
         let totalFontsPruned = 0;
         let totalIframesNeutralized = 0;
         let totalAssetsFailed = 0;
+        let totalExternalizedSavedChars = 0;
 
         for (const page of capturedPages) {
             if (page.error || !page.html) {
                 reportRoutes.push({ url: page.url, pathname: page.pathname, error: page.error || 'Empty DOM' });
                 continue;
             }
-            const rewrittenHtml = rewriteInternalLinks(page.html, routeMap, page.url);
-            const bytes = new TextEncoder().encode(rewrittenHtml).length;
-            zipEntries.push({ name: page.filename, data: rewrittenHtml });
+            let finalHtml = rewriteInternalLinks(page.html, routeMap, page.url);
+            if (useSharedAssets) {
+                const extRes = externalizeBase64Assets(finalHtml, assetRegistry, { zipWriter });
+                finalHtml = extRes.html;
+                totalExternalizedSavedChars += extRes.savedChars;
+            }
+            const bytes = new TextEncoder().encode(finalHtml).length;
+            zipEntries.push({ name: page.filename, data: finalHtml });
 
             totalAssetsInlined += page.stats?.assetsInlined || 0;
             totalFontsPruned += page.stats?.fontsPruned || 0;
@@ -265,13 +344,23 @@
             });
         }
 
+        if (assetRegistry && assetRegistry.size > 0) {
+            for (const [assetPath, assetBytes] of assetRegistry.entries()) {
+                zipEntries.push({ name: assetPath, data: assetBytes });
+            }
+        }
+
+        const htmlPagesCount = reportRoutes.filter(r => !r.error).length;
         const report = {
             crawledAt: new Date().toISOString(),
             startUrl: startCanonical,
             origin,
             totalMs: Date.now() - startedAt,
-            pagesCrawled: zipEntries.length,
-            pagesFailed: capturedPages.length - zipEntries.length,
+            pagesCrawled: htmlPagesCount,
+            pagesFailed: capturedPages.length - htmlPagesCount,
+            sharedAssetsFolder: useSharedAssets,
+            sharedAssetsCount: assetRegistry ? assetRegistry.size : 0,
+            sharedAssetsSavedKB: Number((totalExternalizedSavedChars / 1024).toFixed(1)),
             totalAssetsInlined,
             totalFontsPruned,
             totalIframesNeutralized,
@@ -301,6 +390,7 @@
         parseCustomRoutes,
         extractInternalLinksFromHtml,
         rewriteInternalLinks,
+        externalizeBase64Assets,
         crawlSite
     };
 

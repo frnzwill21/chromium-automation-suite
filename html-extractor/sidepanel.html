@@ -126,6 +126,35 @@
         }
 
 
+
+        .probe-sub {
+            display: none;
+            grid-template-columns: 2fr 1fr;
+            gap: 6px;
+            margin-top: 4px;
+            padding: 6px;
+            border-radius: 6px;
+            background: rgba(2, 6, 23, 0.55);
+            border: 1px solid #1e293b;
+        }
+
+        .probe-sub input {
+            width: 100%;
+            padding: 4px 6px;
+            border-radius: 5px;
+            border: 1px solid #334155;
+            background: #0f172a;
+            color: #f8fafc;
+            font-size: 11px;
+        }
+
+        .probe-sub label {
+            display: block;
+            font-size: 9.5px;
+            color: #94a3b8;
+            margin-bottom: 2px;
+        }
+
         .crawl-grid {
             display: grid;
             grid-template-columns: 1fr 1fr 1fr;
@@ -281,7 +310,7 @@
 <body data-ui-context="sidepanel">
     <div class="header">
         <h2>HTML Extractor Pro</h2>
-        <span class="badge">v2.7 Side Panel</span>
+        <span class="badge">v2.8 Side Panel</span>
     </div>
     <p class="subtitle">Extract offline Single-File HTML, full DOM, clean HTML, AI Markdown, ARIA YAML, JSON metadata, or pick selectors.</p>
 
@@ -297,13 +326,18 @@
     </select>
 
     <details id="offlineOptionsPanel" class="options-panel" open>
-        <summary>Offline Archive Options</summary>
+        <summary>Capture &amp; Offline Options</summary>
         <div class="options-grid">
             <label class="opt-item"><input type="checkbox" id="optNeutralizeIframes" checked> Neutralize external iframes (0 network leaks)</label>
             <label class="opt-item"><input type="checkbox" id="optPruneFonts" checked> Prune unused font subsets (smaller file)</label>
             <label class="opt-item"><input type="checkbox" id="optInlineDataAssets" checked> Inline data-* image attrs (lightboxes/lazy)</label>
             <label class="opt-item"><input type="checkbox" id="optCompressImages"> Compress large images (&gt;150KB → WebP)</label>
+            <label class="opt-item"><input type="checkbox" id="optAutoScroll"> Auto-scroll page (hydrate lazy images &amp; animations)</label>
             <label class="opt-item"><input type="checkbox" id="optProbeInteractive"> Probe expandables &amp; popups (auto-click safe triggers)</label>
+            <div id="probeSubConfig" class="probe-sub">
+                <div><label for="optCustomTriggerSelector">Custom Trigger CSS (optional)</label><input type="text" id="optCustomTriggerSelector" placeholder=".faq-btn, [data-modal]"></div>
+                <div><label for="optProbeWaitMs">Click Wait (ms)</label><input type="number" id="optProbeWaitMs" min="50" max="3000" step="50" value="250"></div>
+            </div>
             <label class="opt-item"><input type="checkbox" id="optOfflineInteractive"> Offline UI shim (tabs, filters, captured popups)</label>
             <label class="opt-item"><input type="checkbox" id="optKeepScripts"> Keep &amp; inline same-origin scripts</label>
         </div>
@@ -328,6 +362,7 @@
                 <input type="number" id="crawlSettleMs" min="0" max="10000" step="100" value="1200">
             </div>
         </div>
+        <label class="opt-item" style="margin-top:8px;"><input type="checkbox" id="crawlSharedAssets" checked> Shared assets/ folder (deduplicate across pages)</label>
         <textarea id="crawlCustomRoutes" class="crawl-routes" placeholder="Optional custom routes (1 per line, e.g. /visi_misi)&#10;Leave empty to auto-discover internal links."></textarea>
     </details>
 

@@ -138,7 +138,10 @@ const DEFAULT_OFFLINE_OPTIONS = {
     pruneUnusedFonts: true,
     inlineDataAssets: true,
     compressImages: false,
+    autoScroll: false,
     probeInteractive: false,
+    customTriggerSelector: '',
+    probeWaitMs: 250,
     offlineInteractive: false,
     keepScripts: false
 };
@@ -276,34 +279,34 @@ function sleepWithAbort(ms, signal) {
     });
 }
 
-function createBackgroundTabCapturer(startTab, settleMs = 1200, signal = null, probeInteractive = false) {
+function createBackgroundTabCapturer(startTab, settleMs = 1200, signal = null, captureOpts = {}) {
     let workerTabId = null;
 
     async function capturePageDom(url, isStartTab) {
         if (signal?.aborted) throw new Error('Site crawl cancelled by user.');
+        const probeInteractive = !!captureOpts?.probeInteractive;
+        const autoScroll = !!captureOpts?.autoScroll;
+        const probeArgs = {
+            maxInteractions: 20,
+            settleMs: Math.max(50, Math.min(3000, Number(captureOpts?.probeWaitMs) || 250)),
+            customSelector: captureOpts?.customTriggerSelector || ''
+        };
+
         if (isStartTab && startTab?.id) {
+            if (autoScroll) {
+                await chrome.scripting.executeScript({ target: { tabId: startTab.id }, func: autoScrollHydrate });
+            }
             if (probeInteractive) {
-                await chrome.scripting.executeScript({
-                    target: { tabId: startTab.id },
-                    func: probeInteractiveStates,
-                    args: [{ maxInteractions: 20, settleMs: 250 }]
-                });
+                await chrome.scripting.executeScript({ target: { tabId: startTab.id }, func: probeInteractiveStates, args: [probeArgs] });
             }
             try {
-                const res = await chrome.scripting.executeScript({
-                    target: { tabId: startTab.id },
-                    func: extractFullDOM,
-                    args: [false]
-                });
+                const res = await chrome.scripting.executeScript({ target: { tabId: startTab.id }, func: extractFullDOM, args: [false] });
                 const html = res?.[0]?.result;
                 if (!html) throw new Error(`Failed to capture DOM for ${url}`);
                 return html;
             } finally {
                 if (probeInteractive) {
-                    await chrome.scripting.executeScript({
-                        target: { tabId: startTab.id },
-                        func: cleanupInteractiveProbes
-                    }).catch(() => {});
+                    await chrome.scripting.executeScript({ target: { tabId: startTab.id }, func: cleanupInteractiveProbes }).catch(() => {});
                 }
             }
         }
@@ -318,12 +321,11 @@ function createBackgroundTabCapturer(startTab, settleMs = 1200, signal = null, p
         await waitForTabComplete(workerTabId, 20000, signal);
         await sleepWithAbort(settleMs, signal);
 
+        if (autoScroll) {
+            await chrome.scripting.executeScript({ target: { tabId: workerTabId }, func: autoScrollHydrate });
+        }
         if (probeInteractive) {
-            await chrome.scripting.executeScript({
-                target: { tabId: workerTabId },
-                func: probeInteractiveStates,
-                args: [{ maxInteractions: 20, settleMs: 250 }]
-            });
+            await chrome.scripting.executeScript({ target: { tabId: workerTabId }, func: probeInteractiveStates, args: [probeArgs] });
         }
         const res = await chrome.scripting.executeScript({
             target: { tabId: workerTabId },
@@ -354,7 +356,7 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
         if (mergedOpts.probeInteractive && !mergedOpts.keepScripts) {
             mergedOpts.offlineInteractive = true;
         }
-        const capturer = createBackgroundTabCapturer(tab, settleMs, signal, !!mergedOpts.probeInteractive);
+        const capturer = createBackgroundTabCapturer(tab, settleMs, signal, mergedOpts);
         try {
             const result = await SiteCrawler.crawlSite({
                 startUrl: tab.url,
@@ -370,6 +372,7 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
             });
             const r = result.report;
             const parts = [`${r.pagesCrawled} pages`, `${r.totalAssetsInlined} assets`];
+            if (r.sharedAssetsCount > 0) parts.push(`${r.sharedAssetsCount} shared`);
             if (r.totalFontsPruned > 0) parts.push(`${r.totalFontsPruned} fonts pruned`);
             if (r.totalIframesNeutralized > 0) parts.push(`${r.totalIframesNeutralized} iframes`);
             if (r.pagesFailed > 0) parts.push(`${r.pagesFailed} failed`);
@@ -392,13 +395,21 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
         if (mergedOpts.probeInteractive && !mergedOpts.keepScripts) {
             mergedOpts.offlineInteractive = true;
         }
+        if (mergedOpts.autoScroll) {
+            onProgress?.('Auto-scrolling page to hydrate lazy content...');
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: autoScrollHydrate });
+        }
         let probeSummary = null;
         if (mergedOpts.probeInteractive) {
             onProgress?.('Probing expandables & popups...');
             const probeRes = await chrome.scripting.executeScript({
                 target: { tabId: tab.id },
                 func: probeInteractiveStates,
-                args: [{ maxInteractions: 20, settleMs: 250 }]
+                args: [{
+                    maxInteractions: 20,
+                    settleMs: Math.max(50, Math.min(3000, Number(mergedOpts.probeWaitMs) || 250)),
+                    customSelector: mergedOpts.customTriggerSelector || ''
+                }]
             });
             probeSummary = probeRes?.[0]?.result || null;
         }
@@ -464,6 +475,27 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
     }
 
     if (mode === 'markdown') {
+        const mergedOpts = { ...DEFAULT_OFFLINE_OPTIONS, ...(offlineOptions || {}) };
+        if (mergedOpts.autoScroll) {
+            onProgress?.('Auto-scrolling page...');
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: autoScrollHydrate });
+        }
+        let capturedPopups = [];
+        if (mergedOpts.probeInteractive) {
+            onProgress?.('Probing expandables & popups...');
+            const probeRes = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: probeInteractiveStates,
+                args: [{
+                    maxInteractions: 20,
+                    settleMs: Math.max(50, Math.min(3000, Number(mergedOpts.probeWaitMs) || 250)),
+                    customSelector: mergedOpts.customTriggerSelector || ''
+                }]
+            });
+            capturedPopups = probeRes?.[0]?.result?.items || [];
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: cleanupInteractiveProbes }).catch(() => {});
+        }
+
         await chrome.scripting.executeScript({
             target: { tabId: tab.id },
             files: ['lib/defuddle.js', 'lib/Readability.js']
@@ -478,7 +510,21 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
 
         const cleanHtml = DOMPurify.sanitize(article.content, MARKDOWN_PURIFY_CONFIG);
         const turndownService = createTurndownService();
-        const mdBody = turndownService.turndown(cleanHtml);
+        let mdBody = turndownService.turndown(cleanHtml);
+
+        if (capturedPopups.length > 0) {
+            const popupSections = capturedPopups
+                .map((item, idx) => {
+                    const sanitizedPopup = DOMPurify.sanitize(item.html || '', MARKDOWN_PURIFY_CONFIG);
+                    const popupMd = turndownService.turndown(sanitizedPopup).trim();
+                    if (!popupMd) return null;
+                    return `### ${idx + 1}. ${item.label || item.kind} (${item.kind})\n\n${popupMd}`;
+                })
+                .filter(Boolean);
+            if (popupSections.length > 0) {
+                mdBody += `\n\n## Interactive / Popup Content\n\n${popupSections.join('\n\n')}`;
+            }
+        }
 
         const headerLines = [
             `# ${article.title || tab.title || 'Untitled Page'}`,
@@ -495,7 +541,8 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
 
         const markdown = headerLines.join('\n') + mdBody;
         const words = markdown.trim().split(/\s+/).length;
-        return { content: markdown, ext: 'md', mime: 'text/markdown', label: `${words} words (${article.mode || 'md'})` };
+        const extra = capturedPopups.length > 0 ? ` • ${capturedPopups.length} popups` : '';
+        return { content: markdown, ext: 'md', mime: 'text/markdown', label: `${words} words (${article.mode || 'md'}${extra})` };
     }
 
     if (mode === 'aria-snapshot') {
@@ -522,6 +569,26 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
     }
 
     if (mode === 'json-meta') {
+        const mergedOpts = { ...DEFAULT_OFFLINE_OPTIONS, ...(offlineOptions || {}) };
+        if (mergedOpts.autoScroll) {
+            onProgress?.('Auto-scrolling page...');
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: autoScrollHydrate });
+        }
+        let capturedPopups = [];
+        if (mergedOpts.probeInteractive) {
+            onProgress?.('Probing expandables & popups...');
+            const probeRes = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: probeInteractiveStates,
+                args: [{
+                    maxInteractions: 20,
+                    settleMs: Math.max(50, Math.min(3000, Number(mergedOpts.probeWaitMs) || 250)),
+                    customSelector: mergedOpts.customTriggerSelector || ''
+                }]
+            });
+            capturedPopups = (probeRes?.[0]?.result?.items || []).map(({ id, kind, label, text, bytes }) => ({ id, kind, label, text, bytes }));
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: cleanupInteractiveProbes }).catch(() => {});
+        }
         await chrome.scripting.executeScript({
             target: { tabId: tab.id },
             files: ['lib/finder.js']
@@ -536,12 +603,17 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
         });
         const meta = results?.[0]?.result;
         if (!meta) throw new Error('Failed to extract metadata.');
+        if (capturedPopups.length > 0) {
+            meta.counts.capturedPopups = capturedPopups.length;
+            meta.capturedPopups = capturedPopups;
+        }
         const json = JSON.stringify(meta, null, 2);
+        const extra = capturedPopups.length > 0 ? ` • ${capturedPopups.length} popups` : '';
         return {
             content: json,
             ext: 'json',
             mime: 'application/json',
-            label: `${meta.counts.controls} controls • ${meta.counts.links} links`
+            label: `${meta.counts.controls} controls • ${meta.counts.links} links${extra}`
         };
     }
 
@@ -567,12 +639,17 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     const crawlMaxDepthEl = document.getElementById('crawlMaxDepth');
     const crawlSettleMsEl = document.getElementById('crawlSettleMs');
     const crawlCustomRoutesEl = document.getElementById('crawlCustomRoutes');
+    const crawlSharedAssetsEl = document.getElementById('crawlSharedAssets');
+    const probeSubConfigEl = document.getElementById('probeSubConfig');
+    const customTriggerSelectorEl = document.getElementById('optCustomTriggerSelector');
+    const probeWaitMsEl = document.getElementById('optProbeWaitMs');
     let activeAbortController = null;
     const optMap = {
         neutralizeExternalIframes: document.getElementById('optNeutralizeIframes'),
         pruneUnusedFonts: document.getElementById('optPruneFonts'),
         inlineDataAssets: document.getElementById('optInlineDataAssets'),
         compressImages: document.getElementById('optCompressImages'),
+        autoScroll: document.getElementById('optAutoScroll'),
         probeInteractive: document.getElementById('optProbeInteractive'),
         offlineInteractive: document.getElementById('optOfflineInteractive'),
         keepScripts: document.getElementById('optKeepScripts')
@@ -583,6 +660,8 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         for (const [key, el] of Object.entries(optMap)) {
             if (el) out[key] = !!el.checked;
         }
+        out.customTriggerSelector = (customTriggerSelectorEl?.value || '').trim();
+        out.probeWaitMs = Math.max(50, Math.min(3000, Number(probeWaitMsEl?.value) || 250));
         return out;
     }
 
@@ -591,18 +670,22 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
             maxPages: Math.max(1, Math.min(50, Number(crawlMaxPagesEl?.value) || 10)),
             maxDepth: Math.max(0, Math.min(2, Number(crawlMaxDepthEl?.value ?? 1))),
             settleMs: Math.max(0, Math.min(10000, Number(crawlSettleMsEl?.value ?? 1200))),
+            sharedAssetsFolder: crawlSharedAssetsEl ? !!crawlSharedAssetsEl.checked : true,
             customRoutesText: crawlCustomRoutesEl?.value || ''
         };
     }
 
     function syncOptionsVisibility() {
-        const isOffline = modeSelect.value === 'offline-html' || modeSelect.value === 'site-crawl';
+        const showOpts = ['offline-html', 'site-crawl', 'markdown', 'json-meta'].includes(modeSelect.value);
         const isCrawl = modeSelect.value === 'site-crawl';
         if (offlineOptionsPanel) {
-            offlineOptionsPanel.style.display = isOffline ? 'block' : 'none';
+            offlineOptionsPanel.style.display = showOpts ? 'block' : 'none';
         }
         if (crawlOptionsPanel) {
             crawlOptionsPanel.style.display = isCrawl ? 'block' : 'none';
+        }
+        if (probeSubConfigEl) {
+            probeSubConfigEl.style.display = optMap.probeInteractive?.checked ? 'grid' : 'none';
         }
         copyBtn.textContent = isCrawl ? 'Copy Report' : 'Copy';
     }
@@ -615,8 +698,13 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     }
 
     for (const el of Object.values(optMap)) {
-        el?.addEventListener('change', persistOfflineOptions);
+        el?.addEventListener('change', () => {
+            syncOptionsVisibility();
+            persistOfflineOptions();
+        });
     }
+    customTriggerSelectorEl?.addEventListener('input', persistOfflineOptions);
+    probeWaitMsEl?.addEventListener('change', persistOfflineOptions);
     modeSelect.addEventListener('change', syncOptionsVisibility);
     syncOptionsVisibility();
 
@@ -627,6 +715,13 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
             for (const [key, el] of Object.entries(optMap)) {
                 if (el && typeof saved[key] === 'boolean') el.checked = saved[key];
             }
+            if (customTriggerSelectorEl && typeof saved.customTriggerSelector === 'string') {
+                customTriggerSelectorEl.value = saved.customTriggerSelector;
+            }
+            if (probeWaitMsEl && Number(saved.probeWaitMs) >= 50) {
+                probeWaitMsEl.value = String(saved.probeWaitMs);
+            }
+            syncOptionsVisibility();
         });
     } catch (e) {}
 
@@ -1827,6 +1922,45 @@ function extractAriaSnapshot() {
 }
 
 
+
+async function autoScrollHydrate(options = {}) {
+    const stepRatio = Number(options.stepRatio) || 0.85;
+    const delayMs = Math.max(30, Math.min(1000, Number(options.delayMs) || 180));
+    const maxSteps = Math.max(1, Math.min(40, Number(options.maxSteps) || 25));
+    const settleMs = Math.max(0, Math.min(2000, Number(options.settleMs) || 300));
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+    const origX = typeof window.scrollX === 'number' ? window.scrollX : 0;
+    const origY = typeof window.scrollY === 'number' ? window.scrollY : 0;
+
+    // Force lazy images to eager
+    document.querySelectorAll?.('img[loading="lazy"]').forEach(img => {
+        try { img.setAttribute('loading', 'eager'); } catch (e) {}
+    });
+
+    const vh = Math.max(200, window.innerHeight || 800);
+    const stepPx = Math.round(vh * stepRatio);
+    let y = 0;
+    let steps = 0;
+    let maxHeight = document.documentElement?.scrollHeight || document.body?.scrollHeight || 0;
+
+    while (steps < maxSteps && y + vh < maxHeight) {
+        y += stepPx;
+        steps++;
+        if (typeof window.scrollTo === 'function') {
+            window.scrollTo(0, y);
+        }
+        await sleep(delayMs);
+        maxHeight = Math.max(maxHeight, document.documentElement?.scrollHeight || document.body?.scrollHeight || 0);
+    }
+
+    if (settleMs > 0) await sleep(settleMs);
+    if (typeof window.scrollTo === 'function') {
+        window.scrollTo(origX, origY);
+    }
+    return { steps, maxHeight };
+}
+
 async function probeInteractiveStates(options = {}) {
     const maxInteractions = Math.max(1, Math.min(40, Number(options.maxInteractions) || 20));
     const settleMs = Math.max(50, Math.min(2000, Number(options.settleMs) || 250));
@@ -1897,7 +2031,16 @@ async function probeInteractiveStates(options = {}) {
         return new Promise(r => setTimeout(r, ms));
     }
 
-    const candidates = Array.from(document.querySelectorAll(TRIGGER_SELECTOR)).filter(isSafeTrigger).slice(0, maxInteractions);
+    const combinedSet = new Set(Array.from(document.querySelectorAll(TRIGGER_SELECTOR)));
+    const customSelector = typeof options.customSelector === 'string' ? options.customSelector.trim() : '';
+    if (customSelector) {
+        try {
+            for (const el of document.querySelectorAll(customSelector)) {
+                combinedSet.add(el);
+            }
+        } catch (e) {}
+    }
+    const candidates = Array.from(combinedSet).filter(isSafeTrigger).slice(0, maxInteractions);
     const items = [];
     let counter = 0;
 
@@ -1975,7 +2118,8 @@ async function probeInteractiveStates(options = {}) {
             tpl.innerHTML = capturedHtml;
             document.body.appendChild(tpl);
 
-            items.push({ id: trigId, kind: capturedKind, label, bytes: capturedHtml.length });
+            const plainText = capturedHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1000);
+            items.push({ id: trigId, kind: capturedKind, label, html: capturedHtml, text: plainText, bytes: capturedHtml.length });
         }
 
         // Safely close/restore the opened popup or toggle before moving to the next trigger
@@ -2020,6 +2164,7 @@ if (typeof module !== 'undefined' && module.exports) {
         extractAriaSnapshot,
         extractPageMetadata,
         injectElementPicker,
+        autoScrollHydrate,
         probeInteractiveStates,
         cleanupInteractiveProbes
     };

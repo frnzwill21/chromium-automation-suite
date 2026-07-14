@@ -316,3 +316,127 @@ test('INTENSIVE 7: Real benchmark verification across all 6 offline-site pages (
     assert.ok(totalSavedBytes > 1.5 * 1024 * 1024, `Expected >1.5 MB total saved across 6 pages, got ${(totalSavedBytes / 1024 / 1024).toFixed(2)} MB`);
     assert.ok(totalFontsPruned >= 100, `Expected >=100 unused font blocks pruned across 6 pages, got ${totalFontsPruned}`);
 });
+
+
+test('INTENSIVE 8 (v2.8): Shared assets/ folder deduplicates real 6-page offline-site bundle and slashes ZIP size', async () => {
+    const rawDir = path.join(extractorDir, 'offline-site', 'raw-extension');
+    const pages = {
+        'https://smpn43bandung.netlify.app/': fs.readFileSync(path.join(rawDir, 'beranda.html'), 'utf8'),
+        'https://smpn43bandung.netlify.app/mengenal_sekolah': fs.readFileSync(path.join(rawDir, 'mengenal_sekolah.html'), 'utf8'),
+        'https://smpn43bandung.netlify.app/visi_misi': fs.readFileSync(path.join(rawDir, 'visi_misi.html'), 'utf8'),
+        'https://smpn43bandung.netlify.app/struktur_organisasi': fs.readFileSync(path.join(rawDir, 'struktur_organisasi.html'), 'utf8'),
+        'https://smpn43bandung.netlify.app/rombel': fs.readFileSync(path.join(rawDir, 'rombel.html'), 'utf8'),
+        'https://smpn43bandung.netlify.app/prestasi': fs.readFileSync(path.join(rawDir, 'prestasi.html'), 'utf8')
+    };
+    const customRoutesText = '/\n/mengenal_sekolah\n/visi_misi\n/struktur_organisasi\n/rombel\n/prestasi';
+
+    const sharedRes = await SiteCrawler.crawlSite({
+        startUrl: 'https://smpn43bandung.netlify.app/',
+        capturePageDom: async (url) => pages[url],
+        archiveHtml: async (rawHtml) => ({ html: rawHtml, stats: { stylesheets: 7, assetsInlined: 20, assetsFailed: 0 } }),
+        zipWriter: ZipWriter,
+        options: { customRoutesText, sharedAssetsFolder: true }
+    });
+
+    assert.equal(sharedRes.report.pagesCrawled, 6);
+    assert.equal(sharedRes.report.sharedAssetsFolder, true);
+    assert.ok(sharedRes.report.sharedAssetsCount > 20, `Expected >20 deduplicated shared assets, got ${sharedRes.report.sharedAssetsCount}`);
+    assert.ok(sharedRes.report.sharedAssetsSavedKB > 10000, `Expected >10000 KB externalized from HTML, got ${sharedRes.report.sharedAssetsSavedKB}`);
+
+    const tmpZip = '/tmp/v28_shared_assets.zip';
+    fs.writeFileSync(tmpZip, sharedRes.zipBytes);
+    const zipMB = sharedRes.zipBytes.length / (1024 * 1024);
+    assert.ok(zipMB < 10.5, `Expected shared-assets compressed ZIP < 10.5 MB (vs 16.08 MB raw), got ${zipMB.toFixed(2)} MB`);
+
+    const pyCheck = execFileSync('python3', ['-c', `
+import zipfile, re
+with zipfile.ZipFile('${tmpZip}', 'r') as zf:
+    assert zf.testzip() is None
+    names = set(zf.namelist())
+    idx = zf.read('index.html').decode()
+    refs = set(re.findall(r'assets/asset_[0-9a-f]+_\\d+\\.[a-z0-9]+', idx))
+    assert len(refs) > 5, f"Expected shared asset refs in index.html, got {len(refs)}"
+    missing = [r for r in refs if r not in names]
+    assert not missing, f"Missing referenced shared assets: {missing}"
+    print("SHARED_ASSETS_OK", len(names), round(${sharedRes.zipBytes.length}/1024/1024, 2), "MB")
+`], { encoding: 'utf8' });
+    assert.ok(pyCheck.includes('SHARED_ASSETS_OK'));
+});
+
+test('INTENSIVE 9 (v2.8): autoScrollHydrate sets lazy imgs to eager, respects maxSteps, and restores scroll position', async () => {
+    const { autoScrollHydrate } = Popup;
+    const scrollHistory = [];
+    const lazyImg = { attrs: { loading: 'lazy' }, setAttribute(k, v) { this.attrs[k] = v; } };
+
+    const prevWin = globalThis.window;
+    const prevDoc = globalThis.document;
+    globalThis.window = {
+        scrollX: 12,
+        scrollY: 34,
+        innerHeight: 600,
+        scrollTo(x, y) { scrollHistory.push([x, y]); }
+    };
+    globalThis.document = {
+        documentElement: { scrollHeight: 3000 },
+        querySelectorAll(sel) { return sel.includes('loading="lazy"') ? [lazyImg] : []; }
+    };
+
+    try {
+        const res = await autoScrollHydrate({ stepRatio: 0.85, delayMs: 30, maxSteps: 3, settleMs: 10 });
+        assert.equal(lazyImg.attrs.loading, 'eager');
+        assert.equal(res.steps, 3, 'Must cap scrolling at maxSteps');
+        assert.deepEqual(scrollHistory[scrollHistory.length - 1], [12, 34], 'Must restore original scroll position');
+    } finally {
+        globalThis.window = prevWin;
+        globalThis.document = prevDoc;
+    }
+});
+
+test('INTENSIVE 10 (v2.8): probeInteractiveStates supports customTriggerSelector, ignores invalid CSS, and returns html/text for Markdown/JSON', async () => {
+    const { probeInteractiveStates } = Popup;
+    const popups = [];
+    const customDiv = {
+        nodeType: 1,
+        tagName: 'DIV',
+        textContent: 'Lihat Rincian Ekskul',
+        attrs: { class: 'custom-card-btn' },
+        getAttribute(k) { return this.attrs[k] ?? null; },
+        hasAttribute(k) { return k in this.attrs; },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        closest: () => null,
+        getBoundingClientRect: () => ({ width: 120, height: 40 }),
+        click() {
+            popups.push({
+                outerHTML: '<div role="dialog"><h4>Ekskul Paskhara</h4><p>Latihan setiap Sabtu.</p></div>',
+                querySelector: () => null
+            });
+        }
+    };
+
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+        body: { appendChild() {} },
+        querySelectorAll(sel) {
+            if (sel === '.custom-card-btn') return [customDiv];
+            if (sel === '[[[invalid') throw new SyntaxError('Invalid selector');
+            if (sel.includes('role="dialog"')) return [...popups];
+            return [];
+        },
+        getElementById: () => null,
+        createElement: () => ({ setAttribute() {}, innerHTML: '' }),
+        dispatchEvent() {}
+    };
+
+    try {
+        const res = await probeInteractiveStates({ customSelector: '.custom-card-btn', settleMs: 50 });
+        assert.equal(res.capturedCount, 1);
+        assert.ok(res.items[0].html.includes('Ekskul Paskhara'));
+        assert.ok(res.items[0].text.includes('Latihan setiap Sabtu'));
+
+        // Invalid custom selector must not throw
+        const safeRes = await probeInteractiveStates({ customSelector: '[[[invalid', settleMs: 50 });
+        assert.equal(safeRes.capturedCount, 0);
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});
