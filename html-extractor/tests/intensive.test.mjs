@@ -440,3 +440,19 @@ test('INTENSIVE 10 (v2.8): probeInteractiveStates supports customTriggerSelector
         globalThis.document = prevDoc;
     }
 });
+
+
+test('INTENSIVE 11 (v2.9): buildYamlAutomatorScenario generates valid Taurus/YAML Automator workflow parsed by js-yaml', () => {
+    const jsyaml = require(path.join(extractorDir, '..', 'yaml-automator', 'js-yaml.min.js'));
+    const yaml = Popup.buildYamlAutomatorScenario('https://smpn43bandung.netlify.app/prestasi', [
+        { id: 'oa-trig-1', kind: 'popup', label: 'Perbesar Poster', selector: 'button[aria-label="Perbesar Poster"]' },
+        { id: 'oa-trig-2', kind: 'expandable', label: 'FAQ', selector: '#faq-btn-1' }
+    ]);
+    const parsed = jsyaml.load(yaml);
+    assert.ok(parsed.scenarios.captured_interactive_flow);
+    const actions = parsed.scenarios.captured_interactive_flow.requests[0].actions;
+    assert.equal(actions[0].go, 'https://smpn43bandung.netlify.app/prestasi');
+    assert.equal(actions[2].click.locators[0].CSS, 'button[aria-label="Perbesar Poster"]');
+    assert.equal(actions[4].pressKey, 'Escape');
+    assert.equal(actions[6].click.locators[0].CSS, '#faq-btn-1');
+});

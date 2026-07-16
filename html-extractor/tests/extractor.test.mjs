@@ -161,9 +161,9 @@ function makeEl(tag, attrs = {}, children = [], props = {}) {
     return el;
 }
 
-test('manifest.json is v2.8.0 with tabs permission, site-crawl mode, zip-writer, and crawler UI', () => {
+test('manifest.json is v2.9.0 with tabs permission, site-crawl mode, zip-writer, and crawler UI', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(extractorDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '2.8.0');
+    assert.equal(manifest.version, '2.9.0');
     assert.ok(!manifest.permissions.includes('clipboardWrite'));
     assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'scripting', 'downloads', 'sidePanel', 'storage']);
     assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
@@ -178,7 +178,10 @@ test('manifest.json is v2.8.0 with tabs permission, site-crawl mode, zip-writer,
     assert.ok(popupHtml.includes('id="offlineOptionsPanel"'));
     assert.ok(popupHtml.includes('id="crawlOptionsPanel"'));
     assert.ok(popupHtml.includes('id="cancelBtn"'));
-    assert.ok(popupHtml.includes('>v2.8<'));
+    assert.ok(popupHtml.includes('>v2.9<'));
+    assert.ok(popupHtml.includes('id="auditCard"'));
+    assert.ok(popupHtml.includes('id="presetBar"'));
+    assert.ok(popupHtml.includes('id="copyYamlFlowBtn"'));
     assert.ok(popupHtml.includes('id="optAutoScroll"'));
     assert.ok(popupHtml.includes('id="optCustomTriggerSelector"'));
     assert.ok(popupHtml.includes('id="crawlSharedAssets"'));

@@ -133,6 +133,33 @@ function blobToDataUrl(blob) {
 }
 
 const OFFLINE_OPTIONS_STORAGE_KEY = 'htmlExtractorOfflineOptions';
+const DOMAIN_PRESETS_STORAGE_KEY = 'htmlExtractorDomainPresets';
+
+function buildYamlAutomatorScenario(pageUrl, items = [], scenarioName = 'captured_interactive_flow') {
+    const safeName = String(scenarioName || 'captured_interactive_flow').replace(/[^a-zA-Z0-9_]/g, '_');
+    const lines = [
+        'scenarios:',
+        `  ${safeName}:`,
+        '    requests:',
+        `      - label: ${JSON.stringify(`Captured Flow (${items.length} triggers)`)}`,
+        '        actions:',
+        `          - go: ${JSON.stringify(pageUrl || 'https://example.com')}`,
+        '          - pauseFor: 500ms'
+    ];
+    for (const item of items) {
+        if (!item?.selector) continue;
+        lines.push('          - click:');
+        lines.push('              locators:');
+        lines.push(`                - CSS: ${JSON.stringify(item.selector)}`);
+        lines.push('          - pauseFor: 350ms');
+        if (item.kind === 'popup') {
+            lines.push('          - pressKey: Escape');
+            lines.push('          - pauseFor: 150ms');
+        }
+    }
+    return lines.join('\n') + '\n';
+}
+
 const DEFAULT_OFFLINE_OPTIONS = {
     neutralizeExternalIframes: true,
     pruneUnusedFonts: true,
@@ -376,6 +403,7 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
             if (r.totalFontsPruned > 0) parts.push(`${r.totalFontsPruned} fonts pruned`);
             if (r.totalIframesNeutralized > 0) parts.push(`${r.totalIframesNeutralized} iframes`);
             if (r.pagesFailed > 0) parts.push(`${r.pagesFailed} failed`);
+            const allFailedUrls = (r.routes || []).flatMap(rt => rt.stats?.failedUrls || []);
             return {
                 content: result.zipBytes,
                 previewText: JSON.stringify(r, null, 2),
@@ -383,7 +411,16 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
                 ext: 'zip',
                 mime: 'application/zip',
                 label: `Site ZIP (${parts.join(' • ')})`,
-                report: r
+                report: r,
+                audit: {
+                    pageUrl: tab.url,
+                    iframesNeutralized: r.totalIframesNeutralized || 0,
+                    fontsPruned: r.totalFontsPruned || 0,
+                    sharedAssetsCount: r.sharedAssetsCount || 0,
+                    assetsFailed: r.totalAssetsFailed || 0,
+                    failedUrls: allFailedUrls,
+                    capturedItems: []
+                }
             };
         } finally {
             await capturer.cleanup();
@@ -450,7 +487,16 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
             ext: 'html',
             mime: 'text/html',
             label: `Offline (${parts.join(' • ')})`,
-            stats: st
+            stats: st,
+            audit: {
+                pageUrl: tab.url,
+                iframesNeutralized: st.iframesNeutralized || 0,
+                fontsPruned: st.fontsPruned || 0,
+                popupsArchived: st.popupsArchived || probeSummary?.capturedCount || 0,
+                assetsFailed: st.assetsFailed || 0,
+                failedUrls: st.failedUrls || [],
+                capturedItems: probeSummary?.items || []
+            }
         };
     }
 
@@ -542,7 +588,13 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
         const markdown = headerLines.join('\n') + mdBody;
         const words = markdown.trim().split(/\s+/).length;
         const extra = capturedPopups.length > 0 ? ` • ${capturedPopups.length} popups` : '';
-        return { content: markdown, ext: 'md', mime: 'text/markdown', label: `${words} words (${article.mode || 'md'}${extra})` };
+        return {
+            content: markdown,
+            ext: 'md',
+            mime: 'text/markdown',
+            label: `${words} words (${article.mode || 'md'}${extra})`,
+            audit: capturedPopups.length > 0 ? { pageUrl: tab.url, popupsArchived: capturedPopups.length, assetsFailed: 0, failedUrls: [], capturedItems: capturedPopups } : null
+        };
     }
 
     if (mode === 'aria-snapshot') {
@@ -613,7 +665,8 @@ async function runExtraction(tab, mode, onProgress, offlineOptions = DEFAULT_OFF
             content: json,
             ext: 'json',
             mime: 'application/json',
-            label: `${meta.counts.controls} controls • ${meta.counts.links} links${extra}`
+            label: `${meta.counts.controls} controls • ${meta.counts.links} links${extra}`,
+            audit: capturedPopups.length > 0 ? { pageUrl: tab.url, popupsArchived: capturedPopups.length, assetsFailed: 0, failedUrls: [], capturedItems: capturedPopups } : null
         };
     }
 
@@ -643,7 +696,16 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     const probeSubConfigEl = document.getElementById('probeSubConfig');
     const customTriggerSelectorEl = document.getElementById('optCustomTriggerSelector');
     const probeWaitMsEl = document.getElementById('optProbeWaitMs');
+    const presetBar = document.getElementById('presetBar');
+    const presetHostLabel = document.getElementById('presetHostLabel');
+    const resetPresetBtn = document.getElementById('resetPresetBtn');
+    const auditCard = document.getElementById('auditCard');
+    const auditPills = document.getElementById('auditPills');
+    const failedUrlsBox = document.getElementById('failedUrlsBox');
+    const copyYamlFlowBtn = document.getElementById('copyYamlFlowBtn');
     let activeAbortController = null;
+    let activeHostname = null;
+    let lastCapturedYaml = '';
     const optMap = {
         neutralizeExternalIframes: document.getElementById('optNeutralizeIframes'),
         pruneUnusedFonts: document.getElementById('optPruneFonts'),
@@ -690,12 +752,111 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         copyBtn.textContent = isCrawl ? 'Copy Report' : 'Copy';
     }
 
+    function applySavedOptions(saved) {
+        if (!saved) return;
+        for (const [key, el] of Object.entries(optMap)) {
+            if (el && typeof saved[key] === 'boolean') el.checked = saved[key];
+        }
+        if (customTriggerSelectorEl && typeof saved.customTriggerSelector === 'string') {
+            customTriggerSelectorEl.value = saved.customTriggerSelector;
+        }
+        if (probeWaitMsEl && Number(saved.probeWaitMs) >= 50) {
+            probeWaitMsEl.value = String(saved.probeWaitMs);
+        }
+        if (crawlCustomRoutesEl && typeof saved.customRoutesText === 'string') {
+            crawlCustomRoutesEl.value = saved.customRoutesText;
+        }
+        if (crawlSharedAssetsEl && typeof saved.sharedAssetsFolder === 'boolean') {
+            crawlSharedAssetsEl.checked = saved.sharedAssetsFolder;
+        }
+        syncOptionsVisibility();
+    }
+
     function persistOfflineOptions() {
-        const opts = readOfflineOptions();
+        const opts = { ...readOfflineOptions(), customRoutesText: crawlCustomRoutesEl?.value || '', sharedAssetsFolder: crawlSharedAssetsEl ? !!crawlSharedAssetsEl.checked : true };
         try {
             chrome.storage?.local?.set({ [OFFLINE_OPTIONS_STORAGE_KEY]: opts });
+            if (activeHostname) {
+                chrome.storage?.local?.get(DOMAIN_PRESETS_STORAGE_KEY, (res) => {
+                    const presets = res?.[DOMAIN_PRESETS_STORAGE_KEY] || {};
+                    presets[activeHostname] = opts;
+                    chrome.storage?.local?.set({ [DOMAIN_PRESETS_STORAGE_KEY]: presets });
+                });
+            }
         } catch (e) {}
     }
+
+    function renderAuditCard(audit) {
+        if (!auditCard || !auditPills) return;
+        if (!audit) {
+            auditCard.style.display = 'none';
+            return;
+        }
+        auditPills.innerHTML = '';
+        const addPill = (text, cls = '') => {
+            const sp = document.createElement('span');
+            sp.className = `pill ${cls}`.trim();
+            sp.textContent = text;
+            auditPills.appendChild(sp);
+            return sp;
+        };
+        addPill(audit.iframesNeutralized > 0 ? `0 leaks (${audit.iframesNeutralized} iframe)` : '0 leaks', 'ok');
+        if (audit.fontsPruned > 0) addPill(`${audit.fontsPruned} fonts pruned`, 'ok');
+        if (audit.popupsArchived > 0) addPill(`${audit.popupsArchived} popups/states`, 'ok');
+        if (audit.sharedAssetsCount > 0) addPill(`${audit.sharedAssetsCount} shared assets`, 'ok');
+
+        if (audit.assetsFailed > 0) {
+            const failPill = addPill(`${audit.assetsFailed} failed (click)`, 'warn');
+            failPill.addEventListener('click', () => {
+                if (failedUrlsBox) {
+                    failedUrlsBox.style.display = failedUrlsBox.style.display === 'block' ? 'none' : 'block';
+                }
+            });
+            if (failedUrlsBox) {
+                failedUrlsBox.textContent = (audit.failedUrls || [])
+                    .map(f => `[${f.reason}] ${f.url}`)
+                    .join('\n') || `${audit.assetsFailed} asset(s) failed to fetch.`;
+                failedUrlsBox.style.display = 'none';
+            }
+        } else {
+            addPill('0 failed', 'ok');
+            if (failedUrlsBox) failedUrlsBox.style.display = 'none';
+        }
+
+        const withSelectors = (audit.capturedItems || []).filter(i => i.selector);
+        if (copyYamlFlowBtn && withSelectors.length > 0) {
+            lastCapturedYaml = buildYamlAutomatorScenario(audit.pageUrl, withSelectors);
+            copyYamlFlowBtn.style.display = 'block';
+        } else if (copyYamlFlowBtn) {
+            lastCapturedYaml = '';
+            copyYamlFlowBtn.style.display = 'none';
+        }
+        auditCard.style.display = 'block';
+    }
+
+    copyYamlFlowBtn?.addEventListener('click', async () => {
+        if (!lastCapturedYaml) return;
+        try {
+            await navigator.clipboard.writeText(lastCapturedYaml);
+            setStatus('Copied YAML Automator workflow to clipboard!', 'success');
+        } catch (e) {
+            setStatus('Failed to copy YAML workflow.', 'error');
+        }
+    });
+
+    resetPresetBtn?.addEventListener('click', () => {
+        applySavedOptions({ ...DEFAULT_OFFLINE_OPTIONS, customRoutesText: '', sharedAssetsFolder: true });
+        if (activeHostname) {
+            try {
+                chrome.storage?.local?.get(DOMAIN_PRESETS_STORAGE_KEY, (res) => {
+                    const presets = res?.[DOMAIN_PRESETS_STORAGE_KEY] || {};
+                    delete presets[activeHostname];
+                    chrome.storage?.local?.set({ [DOMAIN_PRESETS_STORAGE_KEY]: presets });
+                });
+            } catch (e) {}
+        }
+        setStatus('Reset options to defaults.', 'info');
+    });
 
     for (const el of Object.values(optMap)) {
         el?.addEventListener('change', () => {
@@ -708,22 +869,27 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     modeSelect.addEventListener('change', syncOptionsVisibility);
     syncOptionsVisibility();
 
-    try {
-        chrome.storage?.local?.get(OFFLINE_OPTIONS_STORAGE_KEY, (res) => {
-            const saved = res?.[OFFLINE_OPTIONS_STORAGE_KEY];
-            if (!saved) return;
-            for (const [key, el] of Object.entries(optMap)) {
-                if (el && typeof saved[key] === 'boolean') el.checked = saved[key];
+    crawlCustomRoutesEl?.addEventListener('input', persistOfflineOptions);
+    crawlSharedAssetsEl?.addEventListener('change', persistOfflineOptions);
+
+    (async () => {
+        try {
+            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+            if (tab?.url && isAllowedUrl(tab.url)) {
+                activeHostname = new URL(tab.url).hostname;
+                if (presetBar && presetHostLabel) {
+                    presetHostLabel.textContent = `Preset: ${activeHostname}`;
+                    presetBar.style.display = 'flex';
+                }
             }
-            if (customTriggerSelectorEl && typeof saved.customTriggerSelector === 'string') {
-                customTriggerSelectorEl.value = saved.customTriggerSelector;
-            }
-            if (probeWaitMsEl && Number(saved.probeWaitMs) >= 50) {
-                probeWaitMsEl.value = String(saved.probeWaitMs);
-            }
-            syncOptionsVisibility();
-        });
-    } catch (e) {}
+        } catch (e) {}
+        try {
+            chrome.storage?.local?.get([OFFLINE_OPTIONS_STORAGE_KEY, DOMAIN_PRESETS_STORAGE_KEY], (res) => {
+                const domainSaved = activeHostname ? res?.[DOMAIN_PRESETS_STORAGE_KEY]?.[activeHostname] : null;
+                applySavedOptions(domainSaved || res?.[OFFLINE_OPTIONS_STORAGE_KEY]);
+            });
+        } catch (e) {}
+    })();
 
     function setStatus(msg, type = 'info') {
         statusDiv.textContent = msg;
@@ -780,11 +946,12 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
             const tab = await getActiveTab();
             const offlineOpts = readOfflineOptions();
             const crawlOpts = readCrawlOptions();
-            const { content, previewText, isBinary, ext, mime, label } = await runExtraction(tab, mode, msg => {
+            const { content, previewText, isBinary, ext, mime, label, audit } = await runExtraction(tab, mode, msg => {
                 setStatus(msg, 'info');
                 sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'running', mode, message: msg } });
             }, offlineOpts, crawlOpts, activeAbortController.signal);
             updateStats(content, label, previewText ?? null);
+            renderAuditCard(audit || null);
             const sizeBytes = new Blob([content]).size;
 
             if (actionType === 'copy') {
@@ -2119,7 +2286,14 @@ async function probeInteractiveStates(options = {}) {
             document.body.appendChild(tpl);
 
             const plainText = capturedHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1000);
-            items.push({ id: trigId, kind: capturedKind, label, html: capturedHtml, text: plainText, bytes: capturedHtml.length });
+            let selector = '';
+            if (trigger.id) selector = `#${trigger.id}`;
+            else if (trigger.getAttribute('data-testid')) selector = `[data-testid="${trigger.getAttribute('data-testid')}"]`;
+            else if (trigger.getAttribute('aria-label')) selector = `${trigger.tagName.toLowerCase()}[aria-label="${trigger.getAttribute('aria-label').replace(/"/g, '\\"')}"]`;
+            else if (trigger.getAttribute('aria-controls')) selector = `${trigger.tagName.toLowerCase()}[aria-controls="${trigger.getAttribute('aria-controls')}"]`;
+            else if (trigger.getAttribute('data-tab')) selector = `${trigger.tagName.toLowerCase()}[data-tab="${trigger.getAttribute('data-tab')}"]`;
+            else selector = trigger.tagName.toLowerCase();
+            items.push({ id: trigId, kind: capturedKind, label, selector, html: capturedHtml, text: plainText, bytes: capturedHtml.length });
         }
 
         // Safely close/restore the opened popup or toggle before moving to the next trigger
@@ -2164,6 +2338,7 @@ if (typeof module !== 'undefined' && module.exports) {
         extractAriaSnapshot,
         extractPageMetadata,
         injectElementPicker,
+        buildYamlAutomatorScenario,
         autoScrollHydrate,
         probeInteractiveStates,
         cleanupInteractiveProbes
