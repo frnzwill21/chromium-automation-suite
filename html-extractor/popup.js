@@ -1010,6 +1010,98 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     downloadBtn.addEventListener('click', () => handleAction('download'));
     copyBtn.addEventListener('click', () => handleAction('copy'));
 
+
+    const bundleSummaryEl = document.getElementById('bundleSummary');
+    const bundleListEl = document.getElementById('bundleList');
+    const addBundleViewBtn = document.getElementById('addBundleViewBtn');
+    const exportBundleBtn = document.getElementById('exportBundleBtn');
+    const clearBundleBtn = document.getElementById('clearBundleBtn');
+    const manualBundleViews = [];
+
+    function renderBundleList() {
+        if (bundleSummaryEl) {
+            bundleSummaryEl.textContent = `Manual Multi-State Bundle (${manualBundleViews.length} view${manualBundleViews.length === 1 ? '' : 's'})`;
+        }
+        if (bundleListEl) {
+            bundleListEl.innerHTML = '';
+            manualBundleViews.forEach((v, idx) => {
+                const li = document.createElement('li');
+                let shortPath = v.url;
+                try { shortPath = new URL(v.url).pathname || '/'; } catch (e) {}
+                li.textContent = `${idx + 1}. ${v.title || shortPath} (${shortPath})`;
+                li.title = v.url;
+                bundleListEl.appendChild(li);
+            });
+        }
+        if (exportBundleBtn) exportBundleBtn.disabled = manualBundleViews.length === 0;
+        if (clearBundleBtn) clearBundleBtn.disabled = manualBundleViews.length === 0;
+    }
+
+    addBundleViewBtn?.addEventListener('click', async () => {
+        addBundleViewBtn.disabled = true;
+        setStatus('Capturing current view into bundle...', 'info');
+        try {
+            const tab = await getActiveTab();
+            const offlineOpts = readOfflineOptions();
+            const res = await runExtraction(tab, 'offline-html', msg => setStatus(msg, 'info'), offlineOpts);
+            manualBundleViews.push({
+                url: tab.url,
+                title: tab.title || '',
+                html: res.content,
+                stats: res.stats,
+                addedAt: new Date().toISOString()
+            });
+            renderBundleList();
+            renderAuditCard(res.audit || null);
+            setStatus(`Added view #${manualBundleViews.length} to bundle!`, 'success');
+        } catch (err) {
+            setStatus('Error: ' + err.message, 'error');
+        } finally {
+            addBundleViewBtn.disabled = false;
+        }
+    });
+
+    exportBundleBtn?.addEventListener('click', async () => {
+        if (manualBundleViews.length === 0) return;
+        exportBundleBtn.disabled = true;
+        setStatus('Packaging manual bundle ZIP...', 'info');
+        try {
+            const sharedAssetsFolder = crawlSharedAssetsEl ? !!crawlSharedAssetsEl.checked : true;
+            const res = await SiteCrawler.buildManualBundleZip(manualBundleViews, { sharedAssetsFolder });
+            const blob = new Blob([res.zipBytes], { type: 'application/zip' });
+            let host = 'bundle';
+            try { host = new URL(manualBundleViews[0].url).hostname.replace(/[^a-zA-Z0-9.-]/g, '_'); } catch (e) {}
+            const ts = new Date().toISOString().replace(/[:.]/g, '-');
+            const filename = `${host}-manual-bundle-${ts}.zip`;
+            const objUrl = URL.createObjectURL(blob);
+            const dlRes = await sendBackgroundMessage({ type: 'START_DOWNLOAD', url: objUrl, filename, saveAs: isSidePanel });
+            setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+            if (dlRes && !dlRes.ok) {
+                setStatus('Error: ' + dlRes.error, 'error');
+            } else {
+                const label = `Bundle ZIP (${res.report.viewsCount} views • ${res.report.sharedAssetsCount} shared)`;
+                updateStats(res.zipBytes, label, JSON.stringify(res.report, null, 2));
+                setStatus(`Saved ${filename}`, 'success');
+            }
+        } catch (err) {
+            setStatus('Error: ' + err.message, 'error');
+        } finally {
+            exportBundleBtn.disabled = manualBundleViews.length === 0;
+        }
+    });
+
+    clearBundleBtn?.addEventListener('click', () => {
+        manualBundleViews.length = 0;
+        renderBundleList();
+        setStatus('Cleared manual bundle.', 'info');
+    });
+
+    chrome.runtime?.onMessage?.addListener((msg) => {
+        if (msg?.type === 'TRIGGER_PICKER_FROM_BG') {
+            pickerBtn?.click();
+        }
+    });
+
     pickerBtn.addEventListener('click', async () => {
         setStatus('Click any element on the page (ESC to cancel)...', 'info');
         try {

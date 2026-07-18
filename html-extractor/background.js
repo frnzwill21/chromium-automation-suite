@@ -179,9 +179,69 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
         }
     };
 
-    chrome.runtime.onInstalled?.addListener(configureSidePanel);
+    const setupContextMenus = () => {
+        if (!chrome.contextMenus?.create) return;
+        chrome.contextMenus.removeAll(() => {
+            chrome.contextMenus.create({
+                id: 'he-open-sidepanel',
+                title: 'Open HTML Extractor Pro Side Panel',
+                contexts: ['page', 'selection']
+            });
+            chrome.contextMenus.create({
+                id: 'he-pick-element',
+                title: 'Pick Element Selector (CSS + XPath)',
+                contexts: ['page', 'selection', 'link', 'image']
+            });
+        });
+    };
+
+    const activatePickerOnTab = async (tab) => {
+        if (!tab?.id || !tab.url || !/^https?:|^file:/i.test(tab.url)) return;
+        try {
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/finder.js'] });
+            await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: () => {
+                    chrome.runtime.sendMessage({ type: 'REQUEST_PICKER_INJECT' }).catch(() => {});
+                }
+            });
+        } catch (e) {}
+    };
+
+    chrome.runtime.onInstalled?.addListener(() => {
+        configureSidePanel();
+        setupContextMenus();
+    });
     chrome.runtime.onStartup?.addListener(configureSidePanel);
     configureSidePanel();
+
+    chrome.contextMenus?.onClicked?.addListener((info, tab) => {
+        if (info.menuItemId === 'he-open-sidepanel' && tab?.windowId && chrome.sidePanel?.open) {
+            chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+        } else if (info.menuItemId === 'he-pick-element') {
+            if (tab?.windowId && chrome.sidePanel?.open) {
+                chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+            }
+            setTimeout(() => {
+                chrome.runtime.sendMessage({ type: 'TRIGGER_PICKER_FROM_BG' }).catch(() => {});
+            }, 350);
+        }
+    });
+
+    chrome.commands?.onCommand?.addListener(async (command) => {
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (!tab) return;
+        if (command === 'open-sidepanel' && chrome.sidePanel?.open) {
+            chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+        } else if (command === 'toggle-picker') {
+            if (chrome.sidePanel?.open) {
+                chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+            }
+            setTimeout(() => {
+                chrome.runtime.sendMessage({ type: 'TRIGGER_PICKER_FROM_BG' }).catch(() => {});
+            }, 350);
+        }
+    });
 
     chrome.runtime.onMessage?.addListener((message, _sender, sendResponse) => {
         if (!message || typeof message.type !== 'string') return false;

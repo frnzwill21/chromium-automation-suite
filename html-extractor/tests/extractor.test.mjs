@@ -161,38 +161,36 @@ function makeEl(tag, attrs = {}, children = [], props = {}) {
     return el;
 }
 
-test('manifest.json is v2.9.0 with tabs permission, site-crawl mode, zip-writer, and crawler UI', () => {
+test('manifest.json is v3.0.0 with icons, contextMenus, commands, panel.css, and Manual Bundle UI', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(extractorDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '2.9.0');
+    assert.equal(manifest.version, '3.0.0');
     assert.ok(!manifest.permissions.includes('clipboardWrite'));
-    assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'scripting', 'downloads', 'sidePanel', 'storage']);
+    assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'scripting', 'downloads', 'sidePanel', 'storage', 'contextMenus']);
     assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
-    assert.equal(manifest.background?.service_worker, 'background.js');
-    assert.equal(manifest.side_panel?.default_path, 'sidepanel.html');
+    assert.equal(manifest.icons?.['128'], 'icons/icon128.png');
+    assert.ok(fs.existsSync(path.join(extractorDir, 'icons', 'icon16.png')));
+    assert.ok(fs.existsSync(path.join(extractorDir, 'icons', 'icon48.png')));
+    assert.ok(fs.existsSync(path.join(extractorDir, 'icons', 'icon128.png')));
+    assert.ok(fs.existsSync(path.join(extractorDir, 'panel.css')));
+    assert.ok(manifest.commands?.['open-sidepanel']);
+    assert.ok(manifest.commands?.['toggle-picker']);
 
     const popupHtml = fs.readFileSync(path.join(extractorDir, 'popup.html'), 'utf8');
-    assert.ok(popupHtml.includes('value="offline-html"'));
+    assert.ok(popupHtml.includes('href="panel.css"'));
     assert.ok(popupHtml.includes('value="site-crawl"'));
-    assert.ok(popupHtml.includes('lib/zip-writer.js'));
-    assert.ok(popupHtml.includes('site-crawler.js'));
-    assert.ok(popupHtml.includes('id="offlineOptionsPanel"'));
-    assert.ok(popupHtml.includes('id="crawlOptionsPanel"'));
-    assert.ok(popupHtml.includes('id="cancelBtn"'));
-    assert.ok(popupHtml.includes('>v2.9<'));
+    assert.ok(popupHtml.includes('id="bundlePanel"'));
+    assert.ok(popupHtml.includes('id="addBundleViewBtn"'));
+    assert.ok(popupHtml.includes('id="exportBundleBtn"'));
     assert.ok(popupHtml.includes('id="auditCard"'));
     assert.ok(popupHtml.includes('id="presetBar"'));
     assert.ok(popupHtml.includes('id="copyYamlFlowBtn"'));
-    assert.ok(popupHtml.includes('id="optAutoScroll"'));
-    assert.ok(popupHtml.includes('id="optCustomTriggerSelector"'));
-    assert.ok(popupHtml.includes('id="crawlSharedAssets"'));
-    assert.ok(popupHtml.includes('id="optProbeInteractive"'));
+    assert.ok(popupHtml.includes('>v3.0<'));
 
     const sidepanelHtml = fs.readFileSync(path.join(extractorDir, 'sidepanel.html'), 'utf8');
+    assert.ok(sidepanelHtml.includes('href="panel.css"'));
     assert.ok(sidepanelHtml.includes('data-ui-context="sidepanel"'));
-    assert.ok(sidepanelHtml.includes('value="site-crawl"'));
-    assert.ok(sidepanelHtml.includes('id="crawlOptionsPanel"'));
-    assert.ok(sidepanelHtml.includes('site-crawler.js'));
-    assert.ok(sidepanelHtml.includes('popup.js'));
+    assert.ok(sidepanelHtml.includes('id="bundlePanel"'));
+    assert.ok(sidepanelHtml.includes('>v3.0 Side Panel<'));
 });
 
 test('vendor libs defuddle.js and finder.js expose expected APIs', () => {

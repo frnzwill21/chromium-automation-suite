@@ -384,6 +384,64 @@
         };
     }
 
+
+    async function buildManualBundleZip(views = [], { sharedAssetsFolder = true, zipWriter = global.ZipWriter } = {}) {
+        if (!Array.isArray(views) || views.length === 0) {
+            throw new Error('No views added to bundle.');
+        }
+        const usedNames = new Set();
+        const routeMap = new Map();
+        const startUrl = views[0]?.url || 'https://offline.local/';
+        const mapped = views.map((v, idx) => {
+            const norm = normalizeRouteUrl(v.url, startUrl) || v.url;
+            const filename = urlToLocalFilename(norm || `https://offline.local/view-${idx + 1}`, startUrl, usedNames);
+            if (norm && !routeMap.has(norm)) {
+                routeMap.set(norm, filename);
+            }
+            return { ...v, norm, filename };
+        });
+
+        const assetRegistry = sharedAssetsFolder ? new Map() : null;
+        const zipEntries = [];
+        let savedChars = 0;
+
+        for (const item of mapped) {
+            let finalHtml = rewriteInternalLinks(item.html || '', routeMap, item.url || startUrl);
+            if (sharedAssetsFolder) {
+                const extRes = externalizeBase64Assets(finalHtml, assetRegistry, { zipWriter });
+                finalHtml = extRes.html;
+                savedChars += extRes.savedChars;
+            }
+            zipEntries.push({ name: item.filename, data: finalHtml });
+        }
+
+        if (assetRegistry && assetRegistry.size > 0) {
+            for (const [assetPath, bytes] of assetRegistry.entries()) {
+                zipEntries.push({ name: assetPath, data: bytes });
+            }
+        }
+
+        const report = {
+            bundledAt: new Date().toISOString(),
+            mode: 'manual-multi-state-bundle',
+            viewsCount: mapped.length,
+            sharedAssetsFolder,
+            sharedAssetsCount: assetRegistry ? assetRegistry.size : 0,
+            sharedAssetsSavedKB: Number((savedChars / 1024).toFixed(1)),
+            views: mapped.map(m => ({
+                url: m.url,
+                title: m.title || '',
+                filename: m.filename,
+                addedAt: m.addedAt || null,
+                stats: m.stats || null
+            }))
+        };
+        zipEntries.push({ name: 'bundle-report.json', data: JSON.stringify(report, null, 2) });
+
+        const zipBytes = await zipWriter.createZip(zipEntries, { compress: true });
+        return { zipBytes, report, routeMap };
+    }
+
     const api = {
         normalizeRouteUrl,
         urlToLocalFilename,
@@ -391,7 +449,8 @@
         extractInternalLinksFromHtml,
         rewriteInternalLinks,
         externalizeBase64Assets,
-        crawlSite
+        crawlSite,
+        buildManualBundleZip
     };
 
     if (typeof module !== 'undefined' && module.exports) {

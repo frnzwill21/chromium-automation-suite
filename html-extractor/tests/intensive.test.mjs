@@ -456,3 +456,36 @@ test('INTENSIVE 11 (v2.9): buildYamlAutomatorScenario generates valid Taurus/YAM
     assert.equal(actions[4].pressKey, 'Escape');
     assert.equal(actions[6].click.locators[0].CSS, '#faq-btn-1');
 });
+
+
+test('INTENSIVE 12 (v3.0): buildManualBundleZip packages multiple manual views with shared assets and local link rewriting', async () => {
+    const bigB64 = Buffer.from('A'.repeat(2048)).toString('base64');
+    const sharedImg = `data:image/png;base64,${bigB64}`;
+    const views = [
+        { url: 'https://app.test/step-1', title: 'Step 1', html: `<html><body><h1>Step 1</h1><img src="${sharedImg}"><a href="/step-2">Next</a></body></html>` },
+        { url: 'https://app.test/step-2', title: 'Step 2', html: `<html><body><h1>Step 2</h1><img src="${sharedImg}"><a href="/step-1">Prev</a></body></html>` },
+        { url: 'https://app.test/step-2', title: 'Step 2 (Modal Open)', html: `<html><body><h1>Step 2 Modal</h1><img src="${sharedImg}"></body></html>` }
+    ];
+
+    const res = await SiteCrawler.buildManualBundleZip(views, { sharedAssetsFolder: true, zipWriter: ZipWriter });
+    assert.equal(res.report.viewsCount, 3);
+    assert.equal(res.report.sharedAssetsCount, 1, 'Identical image across 3 views must be deduplicated into 1 shared asset');
+
+    const tmpZip = '/tmp/v30_manual_bundle.zip';
+    fs.writeFileSync(tmpZip, res.zipBytes);
+    const pyCheck = execFileSync('python3', ['-c', `
+import zipfile, json
+with zipfile.ZipFile('${tmpZip}', 'r') as zf:
+    assert zf.testzip() is None
+    names = zf.namelist()
+    assert 'step-1.html' in names and 'step-2.html' in names and 'step-2-2.html' in names, names
+    assert 'bundle-report.json' in names
+    s1 = zf.read('step-1.html').decode()
+    assert 'href="step-2.html"' in s1
+    assert 'assets/asset_' in s1
+    rep = json.loads(zf.read('bundle-report.json').decode())
+    assert rep['sharedAssetsCount'] == 1
+    print("MANUAL_BUNDLE_OK", len(names))
+`], { encoding: 'utf8' });
+    assert.ok(pyCheck.includes('MANUAL_BUNDLE_OK'));
+});
