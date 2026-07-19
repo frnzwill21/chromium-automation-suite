@@ -6,55 +6,114 @@
     <title>HTML &amp; Content Extractor Pro</title>
     <link rel="stylesheet" href="panel.css">
 </head>
-<body data-ui-context="sidepanel">
-    <div class="header">
-        <h2>HTML Extractor Pro</h2>
-        <span class="badge">v3.0 Side Panel</span>
-    </div>
-    <p class="subtitle">Extract zero-leak Offline HTML, Multi-Page ZIP, clean HTML, AI Markdown, ARIA YAML, JSON metadata, or pick selectors.</p>
+<body data-ui-context="sidepanel" data-theme="dark">
+    <header class="header">
+        <div class="brand">
+            <span class="brand-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
+            </span>
+            <div class="brand-text">
+                <h2>HTML Extractor Pro</h2>
+                <span class="brand-sub">Side Panel Workspace</span>
+            </div>
+        </div>
+        <div class="header-actions">
+            <span class="badge">v3.1 Side Panel</span>
+            <button type="button" id="themeToggleBtn" class="icon-btn" title="Toggle Dark / Light theme" aria-label="Toggle theme">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            </button>
+        </div>
+    </header>
 
-    <label class="section-label" for="modeSelect">Extraction Format</label>
-    <select id="modeSelect">
-        <option value="offline-html">Offline Archive (Single-File HTML + CSS/Images/Fonts)</option>
-        <option value="site-crawl">Multi-Page Site Archive (Crawl Internal Routes → Offline ZIP)</option>
-        <option value="full-dom">Full DOM HTML (Shadow DOM + Inputs + Iframes)</option>
-        <option value="clean-html">Sanitized Clean HTML (DOMPurify)</option>
-        <option value="markdown">Article Markdown (Defuddle + Readability + Turndown)</option>
-        <option value="aria-snapshot">ARIA Snapshot (YAML Tree for AI / Playwright)</option>
-        <option value="json-meta">Page Metadata &amp; Structure (JSON)</option>
-    </select>
+    <section class="card">
+        <label class="section-label" for="modeSelect">
+            <span>Extraction Mode</span>
+        </label>
+        <div class="select-wrap">
+            <select id="modeSelect">
+                <option value="offline-html">Offline Archive (Single-File HTML)</option>
+                <option value="site-crawl">Multi-Page Site Archive (Offline ZIP)</option>
+                <option value="full-dom">Full DOM HTML (Shadow DOM + Inputs)</option>
+                <option value="clean-html">Sanitized Clean HTML (DOMPurify)</option>
+                <option value="markdown">Article Markdown (Defuddle + Turndown)</option>
+                <option value="aria-snapshot">ARIA Snapshot (YAML Tree for AI)</option>
+                <option value="json-meta">Page Metadata &amp; Structure (JSON)</option>
+            </select>
+        </div>
+        <p id="modeHint" class="mode-hint">Self-contained HTML with inlined CSS, images, pruned fonts &amp; zero network leaks.</p>
+
+        <div class="btn-row">
+            <button id="downloadBtn" class="btn-primary">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Download</span>
+            </button>
+            <button id="copyBtn" class="btn-secondary">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>Copy</span>
+            </button>
+        </div>
+
+        <button id="cancelBtn" class="btn-danger">Cancel Crawl</button>
+
+        <button id="pickerBtn" class="btn-picker">
+            <span class="picker-left">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/></svg>
+                <span>Element Selector Picker</span>
+            </span>
+            <kbd>Ctrl+Shift+X</kbd>
+        </button>
+
+        <div id="progressTrack" class="progress-track" aria-hidden="true">
+            <div class="progress-bar"></div>
+        </div>
+    </section>
 
     <details id="offlineOptionsPanel" class="options-panel" open>
-        <summary>Capture &amp; Offline Options</summary>
+        <summary>
+            <span class="summary-title">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+                <span>Capture &amp; Offline Options</span>
+            </span>
+            <svg class="summary-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </summary>
         <div id="presetBar" class="preset-bar">
             <span id="presetHostLabel">Preset: default</span>
             <button type="button" id="resetPresetBtn">Reset</button>
         </div>
         <div class="options-grid">
-            <label class="opt-item"><input type="checkbox" id="optNeutralizeIframes" checked> Neutralize external iframes (0 network leaks)</label>
-            <label class="opt-item"><input type="checkbox" id="optPruneFonts" checked> Prune unused font subsets (smaller file)</label>
-            <label class="opt-item"><input type="checkbox" id="optInlineDataAssets" checked> Inline data-* image attrs (lightboxes/lazy)</label>
-            <label class="opt-item"><input type="checkbox" id="optCompressImages"> Compress large images (&gt;150KB → WebP)</label>
-            <label class="opt-item"><input type="checkbox" id="optAutoScroll"> Auto-scroll page (hydrate lazy images &amp; animations)</label>
-            <label class="opt-item"><input type="checkbox" id="optProbeInteractive"> Probe expandables &amp; popups (auto-click safe triggers)</label>
+            <div class="opt-group-label">Archive Hygiene</div>
+            <label class="opt-item"><span>Neutralize external iframes (0 leaks)</span><input type="checkbox" id="optNeutralizeIframes" checked></label>
+            <label class="opt-item"><span>Prune unused font subsets</span><input type="checkbox" id="optPruneFonts" checked></label>
+            <label class="opt-item"><span>Inline data-* image attrs (lightboxes)</span><input type="checkbox" id="optInlineDataAssets" checked></label>
+            <label class="opt-item"><span>Compress large images (&gt;150KB → WebP)</span><input type="checkbox" id="optCompressImages"></label>
+
+            <div class="opt-group-label">Dynamic &amp; Interactive</div>
+            <label class="opt-item"><span>Auto-scroll page (lazy images &amp; reveal)</span><input type="checkbox" id="optAutoScroll"></label>
+            <label class="opt-item"><span>Probe expandables &amp; popups</span><input type="checkbox" id="optProbeInteractive"></label>
             <div id="probeSubConfig" class="probe-sub">
-                <div><label for="optCustomTriggerSelector">Custom Trigger CSS (optional)</label><input type="text" id="optCustomTriggerSelector" placeholder=".faq-btn, [data-modal]"></div>
-                <div><label for="optProbeWaitMs">Click Wait (ms)</label><input type="number" id="optProbeWaitMs" min="50" max="3000" step="50" value="250"></div>
+                <div><label for="optCustomTriggerSelector">Custom Trigger CSS</label><input type="text" id="optCustomTriggerSelector" placeholder=".faq-btn, [data-modal]"></div>
+                <div><label for="optProbeWaitMs">Wait (ms)</label><input type="number" id="optProbeWaitMs" min="50" max="3000" step="50" value="250"></div>
             </div>
-            <label class="opt-item"><input type="checkbox" id="optOfflineInteractive"> Offline UI shim (tabs, filters, captured popups)</label>
-            <label class="opt-item"><input type="checkbox" id="optKeepScripts"> Keep &amp; inline same-origin scripts</label>
+            <label class="opt-item"><span>Offline UI shim (tabs, filters, popups)</span><input type="checkbox" id="optOfflineInteractive"></label>
+            <label class="opt-item"><span>Keep &amp; inline same-origin scripts</span><input type="checkbox" id="optKeepScripts"></label>
         </div>
     </details>
 
     <details id="crawlOptionsPanel" class="options-panel" style="display:none;" open>
-        <summary>Multi-Page Crawler Settings</summary>
+        <summary>
+            <span class="summary-title">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                <span>Multi-Page Crawler Settings</span>
+            </span>
+            <svg class="summary-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </summary>
         <div class="crawl-grid">
             <div class="crawl-field">
                 <label for="crawlMaxPages">Max Pages</label>
                 <input type="number" id="crawlMaxPages" min="1" max="50" value="10">
             </div>
             <div class="crawl-field">
-                <label for="crawlMaxDepth">Max Depth</label>
+                <label for="crawlMaxDepth">Depth</label>
                 <select id="crawlMaxDepth">
                     <option value="1" selected>1 (Direct)</option>
                     <option value="2">2 (Nested)</option>
@@ -65,12 +124,18 @@
                 <input type="number" id="crawlSettleMs" min="0" max="10000" step="100" value="1200">
             </div>
         </div>
-        <label class="opt-item" style="margin-top:8px;"><input type="checkbox" id="crawlSharedAssets" checked> Shared assets/ folder (deduplicate across pages)</label>
+        <label class="opt-item" style="margin-top:6px;"><span>Shared assets/ folder (smaller ZIP)</span><input type="checkbox" id="crawlSharedAssets" checked></label>
         <textarea id="crawlCustomRoutes" class="crawl-routes" placeholder="Optional custom routes (1 per line, e.g. /visi_misi)&#10;Leave empty to auto-discover internal links."></textarea>
     </details>
 
     <details id="bundlePanel" class="options-panel">
-        <summary id="bundleSummary">Manual Multi-State Bundle (0 views)</summary>
+        <summary>
+            <span class="summary-title">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                <span id="bundleSummary">Manual Multi-State Bundle (0 views)</span>
+            </span>
+            <svg class="summary-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+        </summary>
         <div class="bundle-actions">
             <button type="button" id="addBundleViewBtn" class="btn-secondary">+ Add View</button>
             <button type="button" id="exportBundleBtn" class="btn-primary" disabled>Export ZIP</button>
@@ -79,14 +144,10 @@
         <ul id="bundleList" class="bundle-list"></ul>
     </details>
 
-    <div class="btn-row">
-        <button id="downloadBtn" class="btn-primary">Download</button>
-        <button id="copyBtn" class="btn-secondary">Copy</button>
+    <div id="statusBar" class="status-bar">
+        <span class="status-dot" aria-hidden="true"></span>
+        <div id="status" class="status"></div>
     </div>
-
-    <button id="cancelBtn" class="btn-danger">Cancel Crawl</button>
-
-    <button id="pickerBtn" class="btn-picker">Pick Element Selector (Ctrl+Shift+X)</button>
 
     <div id="stats" class="stats">
         <span id="statSize">0 KB</span>
@@ -101,9 +162,11 @@
 
     <textarea id="preview" class="preview" readonly></textarea>
 
-    <div id="status" class="status"></div>
-
-    <div class="footer">Side Panel &bull; Ctrl+Shift+E (Panel) &bull; Ctrl+Shift+X (Picker)</div>
+    <footer class="footer">
+        <span><kbd>Ctrl+Shift+E</kbd> Panel</span>
+        <span>&bull;</span>
+        <span><kbd>Ctrl+Shift+X</kbd> Picker</span>
+    </footer>
 
     <script src="lib/purify.min.js"></script>
     <script src="lib/turndown.js"></script>

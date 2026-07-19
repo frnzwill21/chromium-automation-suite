@@ -161,9 +161,9 @@ function makeEl(tag, attrs = {}, children = [], props = {}) {
     return el;
 }
 
-test('manifest.json is v3.0.0 with icons, contextMenus, commands, panel.css, and Manual Bundle UI', () => {
+test('manifest.json is v3.1.0 with icons, contextMenus, commands, panel.css, and Manual Bundle UI', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(extractorDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '3.0.0');
+    assert.equal(manifest.version, '3.1.0');
     assert.ok(!manifest.permissions.includes('clipboardWrite'));
     assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'scripting', 'downloads', 'sidePanel', 'storage', 'contextMenus']);
     assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
@@ -184,13 +184,16 @@ test('manifest.json is v3.0.0 with icons, contextMenus, commands, panel.css, and
     assert.ok(popupHtml.includes('id="auditCard"'));
     assert.ok(popupHtml.includes('id="presetBar"'));
     assert.ok(popupHtml.includes('id="copyYamlFlowBtn"'));
-    assert.ok(popupHtml.includes('>v3.0<'));
+    assert.ok(popupHtml.includes('>v3.1<'));
+    assert.ok(popupHtml.includes('id="themeToggleBtn"'));
+    assert.ok(popupHtml.includes('id="modeHint"'));
+    assert.ok(popupHtml.includes('id="progressTrack"'));
 
     const sidepanelHtml = fs.readFileSync(path.join(extractorDir, 'sidepanel.html'), 'utf8');
     assert.ok(sidepanelHtml.includes('href="panel.css"'));
     assert.ok(sidepanelHtml.includes('data-ui-context="sidepanel"'));
     assert.ok(sidepanelHtml.includes('id="bundlePanel"'));
-    assert.ok(sidepanelHtml.includes('>v3.0 Side Panel<'));
+    assert.ok(sidepanelHtml.includes('>v3.1 Side Panel<'));
 });
 
 test('vendor libs defuddle.js and finder.js expose expected APIs', () => {

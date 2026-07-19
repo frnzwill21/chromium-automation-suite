@@ -749,7 +749,10 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         if (probeSubConfigEl) {
             probeSubConfigEl.style.display = optMap.probeInteractive?.checked ? 'grid' : 'none';
         }
-        copyBtn.textContent = isCrawl ? 'Copy Report' : 'Copy';
+        const copySpan = copyBtn.querySelector('span');
+        if (copySpan) copySpan.textContent = isCrawl ? 'Copy Report' : 'Copy';
+        else copyBtn.textContent = isCrawl ? 'Copy Report' : 'Copy';
+        if (modeHintEl) modeHintEl.textContent = MODE_HINTS[modeSelect.value] || '';
     }
 
     function applySavedOptions(saved) {
@@ -891,9 +894,56 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         } catch (e) {}
     })();
 
+    const statusBar = document.getElementById('statusBar');
+    const progressTrack = document.getElementById('progressTrack');
+    const modeHintEl = document.getElementById('modeHint');
+    const themeToggleBtn = document.getElementById('themeToggleBtn');
+
+    const MODE_HINTS = {
+        'offline-html': 'Self-contained HTML with inlined CSS, images, pruned fonts & zero network leaks.',
+        'site-crawl': 'Crawls internal routes via background tab and bundles into a deduplicated offline ZIP.',
+        'full-dom': 'Live DOM serialization including Shadow DOM, adopted styles, canvas & input states.',
+        'clean-html': 'XSS-safe stripped HTML via DOMPurify while preserving automation locators.',
+        'markdown': 'Clean AI-ready Markdown via Defuddle + Readability + Turndown (+ optional popups).',
+        'aria-snapshot': 'Playwright-style hierarchical accessibility tree with deterministic element refs.',
+        'json-meta': 'Structured metadata, headings, tables, links, controls & captured popups in JSON.'
+    };
+
+    const THEME_STORAGE_KEY = 'htmlExtractorTheme';
+    const SUN_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+    const MOON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
+    function applyTheme(theme) {
+        const next = theme === 'light' ? 'light' : 'dark';
+        document.body.dataset.theme = next;
+        if (themeToggleBtn) {
+            themeToggleBtn.innerHTML = next === 'light' ? MOON_SVG : SUN_SVG;
+            themeToggleBtn.title = next === 'light' ? 'Switch to Dark mode' : 'Switch to Light mode';
+        }
+    }
+
+    themeToggleBtn?.addEventListener('click', () => {
+        const next = document.body.dataset.theme === 'light' ? 'dark' : 'light';
+        applyTheme(next);
+        try { chrome.storage?.local?.set({ [THEME_STORAGE_KEY]: next }); } catch (e) {}
+    });
+
+    try {
+        chrome.storage?.local?.get(THEME_STORAGE_KEY, (res) => {
+            if (res?.[THEME_STORAGE_KEY]) applyTheme(res[THEME_STORAGE_KEY]);
+        });
+    } catch (e) {}
+
+    function setProgressActive(active) {
+        if (progressTrack) progressTrack.classList.toggle('active', !!active);
+    }
+
     function setStatus(msg, type = 'info') {
         statusDiv.textContent = msg;
         statusDiv.className = `status ${type}`;
+        if (statusBar) {
+            statusBar.className = `status-bar${msg ? ' has-msg' : ''} is-${type}`;
+        }
     }
 
     function updateStats(content, label, customPreviewText = null) {
@@ -939,6 +989,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         if (cancelBtn && mode === 'site-crawl') {
             cancelBtn.style.display = 'block';
         }
+        setProgressActive(true);
         setStatus(mode === 'site-crawl' ? 'Starting multi-page crawl...' : 'Extracting...', 'info');
         sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'running', mode, message: 'Extracting...' } });
 
@@ -1000,6 +1051,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
             setStatus('Error: ' + error.message, 'error');
             sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'error', mode, message: 'Error: ' + error.message } });
         } finally {
+            setProgressActive(false);
             activeAbortController = null;
             if (cancelBtn) cancelBtn.style.display = 'none';
             downloadBtn.disabled = false;

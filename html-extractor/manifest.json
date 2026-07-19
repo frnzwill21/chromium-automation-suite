@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HTML & Content Extractor Pro",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Zero-leak Offline Single-File HTML Archives, Multi-Page Site ZIP Crawler with Shared Assets, Manual Multi-State Bundles, Interactive Popup/Expandable Harvester, Auto-Scroll Lazy Hydrator, Sanitized HTML, AI Markdown, ARIA Snapshot YAML, Metadata JSON, and YAML Automator Bridge.",
   "icons": {
     "16": "icons/icon16.png",
