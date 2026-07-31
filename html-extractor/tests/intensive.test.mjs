@@ -489,3 +489,35 @@ with zipfile.ZipFile('${tmpZip}', 'r') as zf:
 `], { encoding: 'utf8' });
     assert.ok(pyCheck.includes('MANUAL_BUNDLE_OK'));
 });
+
+
+test('INTENSIVE 13 (v3.2): inspectPageTelemetry counts DOM nodes, lazy images, external iframes, and interactive triggers', () => {
+    const prevDoc = globalThis.document;
+    const prevLoc = globalThis.location;
+    globalThis.location = { origin: 'https://smpn43bandung.netlify.app' };
+    const mkImg = (attrs) => ({
+        getAttribute: (k) => attrs[k] ?? null,
+        hasAttribute: (k) => k in attrs
+    });
+    const mkIfr = (src) => ({ getAttribute: () => src });
+    globalThis.document = {
+        querySelectorAll(sel) {
+            if (sel === '*') return new Array(420);
+            if (sel === 'img') return [mkImg({ loading: 'lazy' }), mkImg({ 'data-src': 'a.jpg' }), mkImg({ src: 'b.jpg' })];
+            if (sel === 'iframe[src]') return [mkIfr('https://maps.google.com/embed'), mkIfr('/local-frame.html')];
+            if (sel.includes('aria-expanded')) return new Array(5);
+            return [];
+        }
+    };
+    try {
+        const t = Popup.inspectPageTelemetry();
+        assert.equal(t.domNodes, 420);
+        assert.equal(t.images, 3);
+        assert.equal(t.lazyImages, 2);
+        assert.equal(t.externalIframes, 1);
+        assert.equal(t.interactiveTriggers, 5);
+    } finally {
+        globalThis.document = prevDoc;
+        globalThis.location = prevLoc;
+    }
+});

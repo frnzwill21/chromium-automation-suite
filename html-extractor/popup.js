@@ -737,9 +737,130 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         };
     }
 
+    const modeButtons = Array.from(document.querySelectorAll('[data-mode]'));
+    const presetChips = Array.from(document.querySelectorAll('[data-preset]'));
+    const telemetryHostEl = document.getElementById('telemetryHost');
+    const telemetryChipsEl = document.getElementById('telemetryChips');
+    const refreshTelemetryBtn = document.getElementById('refreshTelemetryBtn');
+    const inspectorCard = document.getElementById('inspectorCard');
+    const inspectorMeta = document.getElementById('inspectorMeta');
+    const copyPreviewBtn = document.getElementById('copyPreviewBtn');
+    const expandPreviewBtn = document.getElementById('expandPreviewBtn');
+    let lastPreviewRaw = '';
+
+    function flashButtonDone(btn, doneLabel) {
+        if (!btn) return;
+        const span = btn.querySelector('span');
+        const origText = span ? span.textContent : btn.textContent;
+        btn.classList.add('is-done');
+        if (span) span.textContent = doneLabel;
+        else btn.textContent = doneLabel;
+        setTimeout(() => {
+            btn.classList.remove('is-done');
+            if (span) span.textContent = origText;
+            else btn.textContent = origText;
+        }, 1600);
+    }
+
+    function selectMode(modeVal) {
+        if (!modeSelect.querySelector(`option[value="${modeVal}"]`)) return;
+        modeSelect.value = modeVal;
+        syncOptionsVisibility();
+    }
+
+    modeButtons.forEach(btn => {
+        btn.addEventListener('click', () => selectMode(btn.dataset.mode));
+    });
+
+    const QUICK_PRESET_MAP = {
+        fast: {
+            mode: 'offline-html',
+            opts: { neutralizeExternalIframes: true, pruneUnusedFonts: true, inlineDataAssets: false, compressImages: false, autoScroll: false, probeInteractive: false, offlineInteractive: false, keepScripts: false }
+        },
+        'zero-leak': {
+            mode: 'offline-html',
+            opts: { neutralizeExternalIframes: true, pruneUnusedFonts: true, inlineDataAssets: true, compressImages: true, autoScroll: false, probeInteractive: false, offlineInteractive: false, keepScripts: false }
+        },
+        deep: {
+            mode: 'offline-html',
+            opts: { neutralizeExternalIframes: true, pruneUnusedFonts: true, inlineDataAssets: true, compressImages: false, autoScroll: true, probeInteractive: true, offlineInteractive: true, keepScripts: false }
+        },
+        ai: {
+            mode: 'markdown',
+            opts: { autoScroll: true, probeInteractive: true }
+        }
+    };
+
+    presetChips.forEach(chip => {
+        chip.addEventListener('click', () => {
+            const key = chip.dataset.preset;
+            const cfg = QUICK_PRESET_MAP[key];
+            if (!cfg) return;
+            presetChips.forEach(c => c.classList.toggle('active', c === chip));
+            applySavedOptions(cfg.opts);
+            if (key === 'ai') selectMode('markdown');
+            else if (modeSelect.value !== 'site-crawl') selectMode('offline-html');
+            persistOfflineOptions();
+            setStatus(`Applied "${chip.textContent}" preset`, 'info');
+        });
+    });
+
+    async function loadPageTelemetry() {
+        if (!telemetryHostEl || !telemetryChipsEl) return;
+        try {
+            const tab = await getActiveTab();
+            const host = new URL(tab.url).hostname;
+            telemetryHostEl.textContent = host;
+            const res = await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: inspectPageTelemetry
+            });
+            const t = res?.[0]?.result;
+            if (!t) return;
+            telemetryChipsEl.innerHTML = '';
+            const addChip = (label, hi = false) => {
+                const s = document.createElement('span');
+                s.className = hi ? 't-chip highlight' : 't-chip';
+                s.textContent = label;
+                telemetryChipsEl.appendChild(s);
+            };
+            addChip(`${t.domNodes.toLocaleString()} nodes`);
+            addChip(`${t.images} imgs${t.lazyImages > 0 ? ` (${t.lazyImages} lazy)` : ''}`, t.lazyImages > 0);
+            if (t.externalIframes > 0) addChip(`${t.externalIframes} ext iframe`, true);
+            if (t.interactiveTriggers > 0) addChip(`${t.interactiveTriggers} triggers`, true);
+            if (t.externalIframes === 0 && t.interactiveTriggers === 0) addChip('Static page');
+        } catch (e) {
+            telemetryHostEl.textContent = 'Restricted or inactive page';
+            telemetryChipsEl.innerHTML = '<span class="t-chip">Open an http/https tab</span>';
+        }
+    }
+
+    refreshTelemetryBtn?.addEventListener('click', loadPageTelemetry);
+    loadPageTelemetry();
+
+    copyPreviewBtn?.addEventListener('click', async () => {
+        if (!lastPreviewRaw) return;
+        try {
+            await navigator.clipboard.writeText(lastPreviewRaw);
+            flashButtonDone(copyPreviewBtn, '✓ Copied');
+        } catch (e) {}
+    });
+
+    expandPreviewBtn?.addEventListener('click', () => {
+        if (!inspectorCard) return;
+        const expanded = inspectorCard.classList.toggle('expanded');
+        expandPreviewBtn.textContent = expanded ? 'Collapse' : 'Expand';
+    });
+
     function syncOptionsVisibility() {
-        const showOpts = ['offline-html', 'site-crawl', 'markdown', 'json-meta'].includes(modeSelect.value);
-        const isCrawl = modeSelect.value === 'site-crawl';
+        const curMode = modeSelect.value;
+        modeButtons.forEach(btn => {
+            const on = btn.dataset.mode === curMode;
+            btn.classList.toggle('active', on);
+            btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        const showOpts = ['offline-html', 'site-crawl', 'markdown', 'json-meta'].includes(curMode);
+        const isCrawl = curMode === 'site-crawl';
         if (offlineOptionsPanel) {
             offlineOptionsPanel.style.display = showOpts ? 'block' : 'none';
         }
@@ -752,7 +873,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         const copySpan = copyBtn.querySelector('span');
         if (copySpan) copySpan.textContent = isCrawl ? 'Copy Report' : 'Copy';
         else copyBtn.textContent = isCrawl ? 'Copy Report' : 'Copy';
-        if (modeHintEl) modeHintEl.textContent = MODE_HINTS[modeSelect.value] || '';
+        if (modeHintEl) modeHintEl.textContent = MODE_HINTS[curMode] || '';
     }
 
     function applySavedOptions(saved) {
@@ -953,9 +1074,19 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         statInfo.textContent = label;
         statsDiv.style.display = 'flex';
         const rawPreview = customPreviewText !== null ? customPreviewText : String(content);
+        lastPreviewRaw = rawPreview;
         const previewText = rawPreview.replace(/^\s*\n+/g, '');
-        previewArea.value = previewText.slice(0, 1500) + (previewText.length > 1500 ? '\n... (truncated preview)' : '');
-        previewArea.style.display = 'block';
+        previewArea.value = previewText.slice(0, 2000) + (previewText.length > 2000 ? '\n... (truncated preview)' : '');
+        if (inspectorCard) {
+            inspectorCard.style.display = 'block';
+            const lineCount = rawPreview ? rawPreview.split('\n').length : 0;
+            const estTokens = Math.max(1, Math.round(rawPreview.length / 4));
+            if (inspectorMeta) {
+                inspectorMeta.textContent = `Preview • ${lineCount.toLocaleString()} lines • ~${estTokens.toLocaleString()} tokens`;
+            }
+        } else {
+            previewArea.style.display = 'block';
+        }
     }
 
     // Restore last persisted job status from background worker
@@ -1010,6 +1141,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
                 await navigator.clipboard.writeText(textToCopy);
                 const msg = isBinary ? `Copied crawl report JSON (${label})!` : `Copied ${label} to clipboard!`;
                 setStatus(msg, 'success');
+                flashButtonDone(copyBtn, '✓ Copied!');
                 sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'success', mode, message: msg, label, sizeBytes } });
             } else {
                 const blob = new Blob([content], { type: isBinary ? mime : `${mime};charset=utf-8` });
@@ -1031,6 +1163,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
                     } else {
                         const msg = `Saved ${filename}`;
                         setStatus(msg, 'success');
+                        flashButtonDone(downloadBtn, '✓ Saved!');
                         sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'success', mode, message: msg, label, sizeBytes, filename } });
                     }
                     setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
@@ -1043,6 +1176,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
                     } else {
                         const msg = `Saved ${filename}`;
                         setStatus(msg, 'success');
+                        flashButtonDone(downloadBtn, '✓ Saved!');
                         sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'success', mode, message: msg, label, sizeBytes, filename } });
                     }
                 }
@@ -2234,6 +2368,29 @@ function extractAriaSnapshot() {
 
 
 
+
+function inspectPageTelemetry() {
+    const domNodes = document.querySelectorAll('*').length;
+    const imgs = Array.from(document.querySelectorAll('img'));
+    const lazyImages = imgs.filter(img => img.getAttribute('loading') === 'lazy' || img.hasAttribute('data-src') || img.hasAttribute('data-lazy-src')).length;
+    const origin = typeof location !== 'undefined' ? location.origin : '';
+    const externalIframes = Array.from(document.querySelectorAll('iframe[src]')).filter(ifr => {
+        const s = (ifr.getAttribute('src') || '').trim();
+        if (!/^https?:/i.test(s)) return false;
+        try { return new URL(s).origin !== origin; } catch (e) { return true; }
+    }).length;
+    const interactiveTriggers = document.querySelectorAll(
+        'details:not([open]) > summary, [aria-expanded="false"], [aria-haspopup="dialog"], [aria-haspopup="menu"], [role="tab"][aria-selected="false"], [data-bs-toggle="modal"], [data-bs-toggle="collapse"], [data-modal-target], [data-popup]'
+    ).length;
+    return {
+        domNodes,
+        images: imgs.length,
+        lazyImages,
+        externalIframes,
+        interactiveTriggers
+    };
+}
+
 async function autoScrollHydrate(options = {}) {
     const stepRatio = Number(options.stepRatio) || 0.85;
     const delayMs = Math.max(30, Math.min(1000, Number(options.delayMs) || 180));
@@ -2483,6 +2640,7 @@ if (typeof module !== 'undefined' && module.exports) {
         extractPageMetadata,
         injectElementPicker,
         buildYamlAutomatorScenario,
+        inspectPageTelemetry,
         autoScrollHydrate,
         probeInteractiveStates,
         cleanupInteractiveProbes

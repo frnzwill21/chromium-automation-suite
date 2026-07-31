@@ -18,29 +18,78 @@
             </div>
         </div>
         <div class="header-actions">
-            <span class="badge">v3.1</span>
+            <span class="badge">v3.2</span>
             <button type="button" id="themeToggleBtn" class="icon-btn" title="Toggle Dark / Light theme" aria-label="Toggle theme">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
             </button>
         </div>
     </header>
 
-    <section class="card">
-        <label class="section-label" for="modeSelect">
-            <span>Extraction Mode</span>
-        </label>
-        <div class="select-wrap">
-            <select id="modeSelect">
-                <option value="offline-html">Offline Archive (Single-File HTML)</option>
-                <option value="site-crawl">Multi-Page Site Archive (Offline ZIP)</option>
-                <option value="full-dom">Full DOM HTML (Shadow DOM + Inputs)</option>
-                <option value="clean-html">Sanitized Clean HTML (DOMPurify)</option>
-                <option value="markdown">Article Markdown (Defuddle + Turndown)</option>
-                <option value="aria-snapshot">ARIA Snapshot (YAML Tree for AI)</option>
-                <option value="json-meta">Page Metadata &amp; Structure (JSON)</option>
-            </select>
+    <section id="pageTelemetry" class="telemetry-card">
+        <div class="telemetry-top">
+            <div class="telemetry-host">
+                <span class="live-dot" aria-hidden="true"></span>
+                <span id="telemetryHost">Inspecting active tab...</span>
+            </div>
+            <button type="button" id="refreshTelemetryBtn" class="telemetry-refresh" title="Refresh page telemetry" aria-label="Refresh telemetry">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
         </div>
+        <div id="telemetryChips" class="telemetry-chips">
+            <span class="t-chip">Scanning DOM...</span>
+        </div>
+    </section>
+
+    <section class="card">
+        <div class="section-label"><span>Extraction Mode</span></div>
+        <select id="modeSelect" class="sr-only" aria-label="Extraction Mode">
+            <option value="offline-html">Offline Archive (Single-File HTML)</option>
+            <option value="site-crawl">Multi-Page Site Archive (Offline ZIP)</option>
+            <option value="full-dom">Full DOM HTML</option>
+            <option value="clean-html">Sanitized Clean HTML</option>
+            <option value="markdown">Article Markdown</option>
+            <option value="aria-snapshot">ARIA Snapshot</option>
+            <option value="json-meta">Page Metadata JSON</option>
+        </select>
+
+        <div id="modeGrid" class="mode-grid-primary" role="tablist" aria-label="Primary extraction modes">
+            <button type="button" class="mode-card active" data-mode="offline-html" role="tab" aria-selected="true">
+                <span class="mode-card-icon">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </span>
+                <span class="mode-card-text">
+                    <span class="mode-card-title">Offline HTML</span>
+                    <span class="mode-card-sub">Single-file archive</span>
+                </span>
+            </button>
+            <button type="button" class="mode-card" data-mode="site-crawl" role="tab" aria-selected="false">
+                <span class="mode-card-icon">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                </span>
+                <span class="mode-card-text">
+                    <span class="mode-card-title">Site ZIP</span>
+                    <span class="mode-card-sub">Multi-page crawl</span>
+                </span>
+            </button>
+        </div>
+
+        <div class="mode-pills" role="tablist" aria-label="Secondary extraction modes">
+            <button type="button" class="mode-pill" data-mode="markdown" role="tab">Markdown</button>
+            <button type="button" class="mode-pill" data-mode="aria-snapshot" role="tab">ARIA</button>
+            <button type="button" class="mode-pill" data-mode="full-dom" role="tab">DOM</button>
+            <button type="button" class="mode-pill" data-mode="clean-html" role="tab">Clean</button>
+            <button type="button" class="mode-pill" data-mode="json-meta" role="tab">JSON</button>
+        </div>
+
         <p id="modeHint" class="mode-hint">Self-contained HTML with inlined CSS, images, pruned fonts &amp; zero network leaks.</p>
+
+        <div id="quickPresets" class="quick-presets">
+            <span class="qp-label">Quick:</span>
+            <button type="button" class="qp-chip" data-preset="fast">Fast</button>
+            <button type="button" class="qp-chip active" data-preset="zero-leak">Zero-Leak</button>
+            <button type="button" class="qp-chip" data-preset="deep">Deep Interactive</button>
+            <button type="button" class="qp-chip" data-preset="ai">AI Ready</button>
+        </div>
 
         <div class="btn-row">
             <button id="downloadBtn" class="btn-primary">
@@ -160,7 +209,16 @@
         <button type="button" id="copyYamlFlowBtn" class="btn-yaml-bridge">Copy Captured Flow as YAML Automator</button>
     </div>
 
-    <textarea id="preview" class="preview" readonly></textarea>
+    <section id="inspectorCard" class="inspector-card">
+        <div class="inspector-header">
+            <span id="inspectorMeta">Output Preview</span>
+            <div class="inspector-actions">
+                <button type="button" id="copyPreviewBtn">Copy</button>
+                <button type="button" id="expandPreviewBtn">Expand</button>
+            </div>
+        </div>
+        <textarea id="preview" class="preview" readonly></textarea>
+    </section>
 
     <footer class="footer">
         <span><kbd>Ctrl+Shift+E</kbd> Side Panel</span>
