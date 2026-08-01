@@ -88,7 +88,8 @@
         let offset = 0;
 
         for (const entry of entries) {
-            const nameBytes = encoder.encode(String(entry.name || 'file.txt').replace(/^\/+/, ''));
+            const cleanName = String(entry.name || 'file.txt').replace(/\\/g, '/').replace(/^(\.\.\/)+/, '').replace(/^\/+/, '') || 'file.txt';
+            const nameBytes = encoder.encode(cleanName);
             const rawBytes = toUint8Array(entry.data);
             const checksum = crc32(rawBytes);
 

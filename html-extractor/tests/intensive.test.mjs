@@ -521,3 +521,212 @@ test('INTENSIVE 13 (v3.2): inspectPageTelemetry counts DOM nodes, lazy images, e
         globalThis.location = prevLoc;
     }
 });
+
+
+test('CRITIC REGRESSION 1 (SECURITY): extractFullDOM NEVER leaks plaintext <input type="password"> values', () => {
+    const pwInput = {
+        nodeType: 1, tagName: 'INPUT', type: 'password', value: 'SuperSecret123!',
+        attributes: [{ name: 'type', value: 'password' }, { name: 'name', value: 'pass' }, { name: 'value', value: 'oldpw' }],
+        childNodes: [], hasAttribute: () => false
+    };
+    const prevDoc = globalThis.document;
+    globalThis.document = { nodeType: 9, childNodes: [{ nodeType: 1, tagName: 'HTML', attributes: [], childNodes: [pwInput], hasAttribute: () => false }] };
+    try {
+        const out = Popup.extractFullDOM(false);
+        assert.ok(!out.includes('SuperSecret123!'), 'Live password value must never be serialized');
+        assert.ok(!out.includes('oldpw'), 'Attribute password value must never be serialized');
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});
+
+test('CRITIC REGRESSION 2: inlineCssResources ignores commented-out @import and url() directives', async () => {
+    const fetched = [];
+    const ctx = {
+        stats: { stylesheets: 0, dedupedSheets: 0, assetsInlined: 0, assetsFailed: 0, failedUrls: [], fontsPruned: 0 },
+        inlinedSheetUrls: new Set(),
+        pruneUnusedFonts: false,
+        fetchText: async (u) => { fetched.push(u); return null; },
+        fetchDataUrl: async (u) => { fetched.push(u); return null; }
+    };
+    const css = '/* @import "deleted.css"; .ghost { background: url(ghost.png); } */ body { color: #111; }';
+    const out = await OfflineArchiver.inlineCssResources(css, 'https://example.com/app.css', ctx);
+    assert.deepEqual(fetched, [], 'Commented-out CSS directives must not trigger fetches');
+    assert.ok(out.includes('body { color: #111; }'));
+});
+
+test('CRITIC REGRESSION 3: pruneUnusedFontFaces protects FontAwesome and PUA icon fonts', () => {
+    const iconCss = `
+        @font-face { font-family: "Font Awesome 6 Free"; src: url(fa.woff2); unicode-range: U+E000-F8FF; }
+        @font-face { font-family: "CustomPUA"; src: url(pua.woff2); unicode-range: U+E000-E0FF; }
+        @font-face { font-family: "Plus Jakarta Sans"; src: url(cyr.woff2); unicode-range: U+0400-04FF; }
+    `;
+    const latinCps = new Set([...'Normal Latin Page Text'].map(c => c.codePointAt(0)));
+    const st = { fontsPruned: 0 };
+    const out = OfflineArchiver.pruneUnusedFontFaces(iconCss, latinCps, st);
+    assert.ok(out.includes('fa.woff2'), 'FontAwesome icon font must be preserved');
+    assert.ok(out.includes('pua.woff2'), 'Private Use Area icon font must be preserved');
+    assert.ok(!out.includes('cyr.woff2'), 'Unused Cyrillic font should still be pruned');
+    assert.equal(st.fontsPruned, 1);
+});
+
+test('CRITIC REGRESSION 4: probeInteractiveStates escapes unstable React IDs (:r1:) and prefers stable aria-label', async () => {
+    const popups = [];
+    const weirdBtn = {
+        nodeType: 1, tagName: 'BUTTON', id: ':r1:', type: 'button', disabled: false, textContent: 'Open',
+        attrs: { id: ':r1:', 'aria-haspopup': 'dialog', 'aria-label': 'Open Settings' },
+        getAttribute(k) { return this.attrs[k] ?? null; },
+        hasAttribute(k) { return k in this.attrs; },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        closest: () => null,
+        getBoundingClientRect: () => ({ width: 80, height: 30 }),
+        click() { popups.push({ outerHTML: '<div role="dialog">Settings</div>', querySelector: () => null }); }
+    };
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+        body: { appendChild() {} },
+        querySelectorAll(sel) {
+            if (sel.includes('aria-haspopup')) return [weirdBtn];
+            if (sel.includes('role="dialog"')) return [...popups];
+            return [];
+        },
+        getElementById: () => null,
+        createElement: () => ({ setAttribute() {}, innerHTML: '' }),
+        dispatchEvent() {}
+    };
+    try {
+        const res = await Popup.probeInteractiveStates({ settleMs: 20 });
+        assert.equal(res.items[0].selector, 'button[aria-label="Open Settings"]');
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});
+
+
+test('CRITIC R2 REGRESSION 5: probeInteractiveStates captures pre-mounted hidden [role="dialog"] revealed on click', async () => {
+    const hiddenModal = {
+        nodeType: 1, tagName: 'DIV', hidden: true,
+        style: { display: 'none' },
+        attrs: { role: 'dialog', hidden: '' },
+        outerHTML: '<div role="dialog"><h3>Pre-mounted Modal</h3><p>Visible after click!</p></div>',
+        getAttribute(k) { return this.attrs[k] ?? null; },
+        hasAttribute(k) { return k in this.attrs; },
+        getBoundingClientRect() { return this.hidden ? { width: 0, height: 0 } : { width: 420, height: 280 }; },
+        querySelector: () => null
+    };
+    const btn = {
+        nodeType: 1, tagName: 'BUTTON', type: 'button', disabled: false, textContent: 'Info',
+        attrs: { 'aria-haspopup': 'dialog' },
+        getAttribute(k) { return this.attrs[k] ?? null; },
+        hasAttribute(k) { return k in this.attrs; },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        closest: () => null,
+        getBoundingClientRect: () => ({ width: 80, height: 32 }),
+        click() { hiddenModal.hidden = false; hiddenModal.style.display = 'block'; delete hiddenModal.attrs.hidden; }
+    };
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+        body: { appendChild() {} },
+        querySelectorAll(sel) {
+            if (sel.includes('aria-haspopup')) return [btn];
+            if (sel.includes('role="dialog"')) return [hiddenModal];
+            return [];
+        },
+        getElementById: () => null,
+        createElement: () => ({ setAttribute() {}, innerHTML: '' }),
+        dispatchEvent() {}
+    };
+    try {
+        const res = await Popup.probeInteractiveStates({ settleMs: 20 });
+        assert.equal(res.capturedCount, 1);
+        assert.ok(res.items[0].html.includes('Pre-mounted Modal'));
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});
+
+test('CRITIC R2 REGRESSION 6: externalizeBase64Assets shields iframe[srcdoc] while still deduplicating outer images', () => {
+    const bigB64 = Buffer.from('Z'.repeat(1500)).toString('base64');
+    const html = `<iframe srcdoc="&lt;img src=&quot;data:image/png;base64,${bigB64}&quot;&gt;"></iframe><img src="data:image/png;base64,${bigB64}">`;
+    const reg = new Map();
+    const res = SiteCrawler.externalizeBase64Assets(html, reg, { zipWriter: ZipWriter });
+    assert.ok(res.html.includes(`srcdoc="&lt;img src=&quot;data:image/png;base64,${bigB64}&quot;&gt;"`), 'iframe srcdoc data: URI must stay intact');
+    assert.ok(res.html.includes('<img src="assets/asset_'), 'Outer <img> must still be externalized to assets/');
+    assert.equal(reg.size, 1);
+});
+
+test('CRITIC R2 REGRESSION 7: ZipWriter sanitizes path traversal (../) and Windows backslashes', async () => {
+    const zipBytes = await ZipWriter.createZip([
+        { name: '../../evil\\nested\\page.html', data: '<h1>Safe</h1>' }
+    ]);
+    const tmp = '/tmp/critic_r2_zip_sanitize.zip';
+    fs.writeFileSync(tmp, zipBytes);
+    const out = execFileSync('python3', ['-c', `
+import zipfile
+with zipfile.ZipFile('${tmp}', 'r') as zf:
+    assert zf.testzip() is None
+    names = zf.namelist()
+    assert names == ['evil/nested/page.html'], f"Unexpected names: {names}"
+    print("SANITIZED_ZIP_OK")
+`], { encoding: 'utf8' });
+    assert.ok(out.includes('SANITIZED_ZIP_OK'));
+});
+
+
+test('CRITIC R3 REGRESSION 8 (SECURITY): background.js handleFetchAsset rejects non-http(s) protocols (file://, chrome-extension://)', async () => {
+    let called = false;
+    const mockFetch = async () => { called = true; return { ok: true, text: async () => 'x' }; };
+    const r1 = await Background.handleFetchAsset({ url: 'file:///C:/Windows/win.ini', responseType: 'text' }, mockFetch);
+    const r2 = await Background.handleFetchAsset({ url: 'chrome-extension://abc/secret.js', responseType: 'text' }, mockFetch);
+    assert.equal(called, false);
+    assert.equal(r1.ok, false);
+    assert.equal(r2.ok, false);
+    assert.ok(r1.error.includes('Disallowed protocol'));
+});
+
+test('CRITIC R3 REGRESSION 9: inlineCssResources preserves "/* ... */" inside quoted strings while stripping real comments', async () => {
+    const ctx = {
+        stats: { stylesheets: 0, dedupedSheets: 0, assetsInlined: 0, assetsFailed: 0, failedUrls: [], fontsPruned: 0 },
+        inlinedSheetUrls: new Set(),
+        pruneUnusedFonts: false,
+        fetchText: async () => null,
+        fetchDataUrl: async () => null
+    };
+    const out = await OfflineArchiver.inlineCssResources('.note::before { content: "/* keep me */"; } /* drop me */', 'https://example.com/a.css', ctx);
+    assert.ok(out.includes('/* keep me */'), `Expected preserved string literal, got: ${out}`);
+    assert.ok(!out.includes('drop me'), `Expected stripped real comment, got: ${out}`);
+});
+
+test('CRITIC R3 REGRESSION 10: SiteCrawler.urlToLocalFilename guards Windows reserved names (con/aux/nul) and caps overlong slugs', () => {
+    const used = new Set();
+    assert.equal(SiteCrawler.urlToLocalFilename('https://example.com/con', 'https://example.com/', used), 'page_con.html');
+    assert.equal(SiteCrawler.urlToLocalFilename('https://example.com/NUL', 'https://example.com/', used), 'page_NUL.html');
+    const longUrl = 'https://example.com/news/' + 'very-long-article-slug-'.repeat(12);
+    const longName = SiteCrawler.urlToLocalFilename(longUrl, 'https://example.com/', used);
+    assert.ok(longName.length <= 80, `Expected <= 80 chars, got ${longName.length}: ${longName}`);
+    assert.ok(longName.endsWith('.html'));
+});
+
+test('CRITIC R3 REGRESSION 11: offline-archiver strips <meta http-equiv="Content-Security-Policy"> and <meta http-equiv="refresh">', () => {
+    const oaSrc = fs.readFileSync(path.join(extractorDir, 'offline-archiver.js'), 'utf8');
+    assert.ok(oaSrc.includes("eq === 'content-security-policy' || eq === 'refresh'"));
+});
+
+test('CRITIC R3 REGRESSION 12: probeInteractiveStates installs and removes capture-phase form submit guard', async () => {
+    let addedSubmit = false;
+    let removedSubmit = false;
+    const prevDoc = globalThis.document;
+    globalThis.document = {
+        body: { appendChild() {} },
+        querySelectorAll: () => [],
+        addEventListener(ev, _fn, cap) { if (ev === 'submit' && cap === true) addedSubmit = true; },
+        removeEventListener(ev, _fn, cap) { if (ev === 'submit' && cap === true) removedSubmit = true; }
+    };
+    try {
+        await Popup.probeInteractiveStates({ settleMs: 10 });
+        assert.equal(addedSubmit, true);
+        assert.equal(removedSubmit, true);
+    } finally {
+        globalThis.document = prevDoc;
+    }
+});

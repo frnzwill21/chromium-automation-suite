@@ -152,13 +152,25 @@
         return false;
     }
 
+    const ICON_FONT_FAMILY_RE = /icon|awesome|symbol|glyph|dashicon|icomoon|feather|remix|material/i;
+
+    function overlapsPrivateUseArea(ranges) {
+        for (let i = 0; i < ranges.length; i++) {
+            const [s, e] = ranges[i];
+            if ((s <= 0xF8FF && e >= 0xE000) || (s <= 0xFFFFD && e >= 0xF0000)) return true;
+        }
+        return false;
+    }
+
     function pruneUnusedFontFaces(cssText, usedCodepoints, stats) {
         if (!cssText || !usedCodepoints || usedCodepoints.size === 0) return cssText;
         return cssText.replace(/@font-face\s*\{[^}]*\}/gi, (block) => {
+            const ffMatch = block.match(/font-family\s*:\s*([^;]+);?/i);
+            if (ffMatch && ICON_FONT_FAMILY_RE.test(ffMatch[1])) return block;
             const urMatch = block.match(/unicode-range\s*:\s*([^;]+);?/i);
             if (!urMatch) return block;
             const ranges = parseUnicodeRanges(urMatch[1]);
-            if (ranges.length === 0) return block;
+            if (ranges.length === 0 || overlapsPrivateUseArea(ranges)) return block;
             if (hasCodepointInRanges(usedCodepoints, ranges)) {
                 return block;
             }
@@ -433,7 +445,8 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
 
     async function inlineCssResources(cssText, cssBaseUrl, ctx, depth = 0) {
         if (!cssText) return '';
-        let out = cssText;
+        // Strip CSS comments so commented-out @import or url() never trigger ghost fetches
+        let out = cssText.replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|\/\*[\s\S]*?\*\//g, (m, str) => str || '');
 
         if (ctx.pruneUnusedFonts && ctx.usedCodepoints) {
             out = pruneUnusedFontFaces(out, ctx.usedCodepoints, ctx.stats);
@@ -508,6 +521,14 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
             'link[rel="preload"], link[rel="modulepreload"], link[rel="preconnect"], link[rel="dns-prefetch"], link[rel="prefetch"], [data-html-extractor-ui]'
         ).forEach(el => el.remove());
 
+        // Strip CSP and meta-refresh tags that block inline data: URIs / offline shim or redirect away offline
+        rootNode.querySelectorAll('meta[http-equiv]').forEach(meta => {
+            const eq = (meta.getAttribute('http-equiv') || '').trim().toLowerCase();
+            if (eq === 'content-security-policy' || eq === 'refresh') {
+                meta.remove();
+            }
+        });
+
         // Handle scripts
         if (!options.keepScripts) {
             rootNode.querySelectorAll('script').forEach(el => el.remove());
@@ -530,6 +551,8 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
                 const jsText = await ctx.fetchText(absSrc);
                 if (jsText !== null) {
                     scriptEl.removeAttribute('src');
+                    scriptEl.removeAttribute('integrity');
+                    scriptEl.removeAttribute('nonce');
                     scriptEl.setAttribute('data-inlined-from', absSrc);
                     scriptEl.textContent = jsText.replace(/<\/script/gi, '<\\/script');
                 }
@@ -592,6 +615,10 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
                 const cssText = await ctx.fetchText(absHref);
                 if (cssText === null) {
                     ctx.inlinedSheetUrls.delete(absHref);
+                    if (options.neutralizeExternalIframes !== false) {
+                        linkEl.setAttribute('data-failed-href', absHref);
+                        linkEl.removeAttribute('href');
+                    }
                     return;
                 }
                 ctx.stats.stylesheets++;
@@ -644,6 +671,9 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
 
                 if (!absSrc && imgEl.hasAttribute('srcset')) {
                     absSrc = pickBestSrcsetUrl(imgEl.getAttribute('srcset'), pageUrl);
+                }
+                if (!absSrc && imgEl.hasAttribute('data-srcset')) {
+                    absSrc = pickBestSrcsetUrl(imgEl.getAttribute('data-srcset'), pageUrl);
                 }
 
                 if (!absSrc) {

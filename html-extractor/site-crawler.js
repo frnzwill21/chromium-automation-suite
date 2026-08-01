@@ -56,6 +56,17 @@
             }
         }
 
+        if (baseName.length > 72) {
+            let h = 2166136261;
+            for (let i = 0; i < canonicalUrl.length; i++) {
+                h ^= canonicalUrl.charCodeAt(i);
+                h = Math.imul(h, 16777619) >>> 0;
+            }
+            baseName = `${baseName.slice(0, 62)}_${h.toString(16).padStart(8, '0')}`;
+        }
+        if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(baseName)) {
+            baseName = `page_${baseName}`;
+        }
         let candidate = `${baseName}.html`;
         let counter = 2;
         while (usedNames.has(candidate.toLowerCase())) {
@@ -176,8 +187,15 @@
         if (!html || typeof html !== 'string' || !assetRegistry) return { html, savedChars: 0, replacements: 0 };
         let savedChars = 0;
         let replacements = 0;
+        // Temporarily shield iframe srcdoc="..." attributes so their internal data: URIs stay self-contained on file://
+        const shieldedSrcdocs = [];
+        const shieldedHtml = html.replace(/\bsrcdoc\s*=\s*(?:"[^"]*"|'[^']*')/gi, (m) => {
+            const idx = shieldedSrcdocs.length;
+            shieldedSrcdocs.push(m);
+            return `__OA_SRCDOC_SHIELD_${idx}__`;
+        });
         const dataUriRe = /data:([a-zA-Z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)/g;
-        const out = html.replace(dataUriRe, (full, rawMime, b64) => {
+        let out = shieldedHtml.replace(dataUriRe, (full, rawMime, b64) => {
             if (b64.length < minBase64Chars) return full;
             const mime = rawMime.toLowerCase();
             const ext = MIME_EXT_MAP[mime];
@@ -196,6 +214,9 @@
                 return full;
             }
         });
+        if (shieldedSrcdocs.length > 0) {
+            out = out.replace(/__OA_SRCDOC_SHIELD_(\d+)__/g, (_m, i) => shieldedSrcdocs[Number(i)]);
+        }
         return { html: out, savedChars, replacements };
     }
 

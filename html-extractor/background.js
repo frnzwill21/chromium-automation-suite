@@ -79,6 +79,14 @@ async function handleFetchAsset(request, fetchImpl = globalThis.fetch) {
     if (!url || typeof url !== 'string') {
         return { ok: false, error: 'Missing asset URL' };
     }
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+            return { ok: false, error: `Disallowed protocol: ${parsed.protocol}` };
+        }
+    } catch (e) {
+        return { ok: false, error: 'Invalid asset URL' };
+    }
     if (typeof fetchImpl !== 'function') {
         return { ok: false, error: 'fetch unavailable in service worker' };
     }
@@ -195,17 +203,18 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
         });
     };
 
-    const activatePickerOnTab = async (tab) => {
-        if (!tab?.id || !tab.url || !/^https?:|^file:/i.test(tab.url)) return;
+    const dispatchPickerCommand = async (tab) => {
         try {
-            await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['lib/finder.js'] });
-            await chrome.scripting.executeScript({
-                target: { tabId: tab.id },
-                func: () => {
-                    chrome.runtime.sendMessage({ type: 'REQUEST_PICKER_INJECT' }).catch(() => {});
-                }
-            });
+            if (chrome.storage?.session) {
+                await chrome.storage.session.set({
+                    htmlExtractorPendingCmd: { cmd: 'picker', ts: Date.now() }
+                });
+            }
         } catch (e) {}
+        if (tab?.windowId && chrome.sidePanel?.open) {
+            chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+        }
+        chrome.runtime.sendMessage({ type: 'TRIGGER_PICKER_FROM_BG' }).catch(() => {});
     };
 
     chrome.runtime.onInstalled?.addListener(() => {
@@ -219,12 +228,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
         if (info.menuItemId === 'he-open-sidepanel' && tab?.windowId && chrome.sidePanel?.open) {
             chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
         } else if (info.menuItemId === 'he-pick-element') {
-            if (tab?.windowId && chrome.sidePanel?.open) {
-                chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
-            }
-            setTimeout(() => {
-                chrome.runtime.sendMessage({ type: 'TRIGGER_PICKER_FROM_BG' }).catch(() => {});
-            }, 350);
+            dispatchPickerCommand(tab);
         }
     });
 
@@ -234,12 +238,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
         if (command === 'open-sidepanel' && chrome.sidePanel?.open) {
             chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
         } else if (command === 'toggle-picker') {
-            if (chrome.sidePanel?.open) {
-                chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
-            }
-            setTimeout(() => {
-                chrome.runtime.sendMessage({ type: 'TRIGGER_PICKER_FROM_BG' }).catch(() => {});
-            }, 350);
+            dispatchPickerCommand(tab);
         }
     });
 
