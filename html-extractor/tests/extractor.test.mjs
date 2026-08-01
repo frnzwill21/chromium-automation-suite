@@ -161,9 +161,9 @@ function makeEl(tag, attrs = {}, children = [], props = {}) {
     return el;
 }
 
-test('manifest.json is v3.2.3 with icons, contextMenus, commands, panel.css, and Manual Bundle UI', () => {
+test('manifest.json is v3.2.7 with icons, contextMenus, commands, panel.css, and Manual Bundle UI', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(extractorDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '3.2.3');
+    assert.equal(manifest.version, '3.2.7');
     assert.ok(!manifest.permissions.includes('clipboardWrite'));
     assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'scripting', 'downloads', 'sidePanel', 'storage', 'contextMenus']);
     assert.deepEqual(manifest.host_permissions, ['<all_urls>']);

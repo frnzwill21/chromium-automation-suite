@@ -751,14 +751,20 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     function flashButtonDone(btn, doneLabel) {
         if (!btn) return;
         const span = btn.querySelector('span');
-        const origText = span ? span.textContent : btn.textContent;
+        if (!btn.dataset.origLabel) {
+            btn.dataset.origLabel = span ? span.textContent : btn.textContent;
+        }
+        if (btn._flashTimer) clearTimeout(btn._flashTimer);
         btn.classList.add('is-done');
         if (span) span.textContent = doneLabel;
         else btn.textContent = doneLabel;
-        setTimeout(() => {
+        btn._flashTimer = setTimeout(() => {
             btn.classList.remove('is-done');
-            if (span) span.textContent = origText;
-            else btn.textContent = origText;
+            const restore = btn.dataset.origLabel || '';
+            if (span) span.textContent = restore;
+            else btn.textContent = restore;
+            delete btn.dataset.origLabel;
+            btn._flashTimer = null;
         }, 1600);
     }
 
@@ -836,7 +842,6 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     }
 
     refreshTelemetryBtn?.addEventListener('click', loadPageTelemetry);
-    loadPageTelemetry();
 
     copyPreviewBtn?.addEventListener('click', async () => {
         if (!lastPreviewRaw) return;
@@ -1088,18 +1093,21 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     }
 
     function updateStats(content, label, customPreviewText = null) {
-        const bytes = new Blob([content]).size;
+        const bytes = (content instanceof Uint8Array) ? content.byteLength : new Blob([content]).size;
         const kb = (bytes / 1024).toFixed(1);
         statSize.textContent = `${kb} KB`;
         statInfo.textContent = label;
         statsDiv.style.display = 'flex';
         const rawPreview = customPreviewText !== null ? customPreviewText : String(content);
         lastPreviewRaw = rawPreview;
-        const previewText = rawPreview.replace(/^\s*\n+/g, '');
-        previewArea.value = previewText.slice(0, 2000) + (previewText.length > 2000 ? '\n... (truncated preview)' : '');
+        const headSlice = rawPreview.slice(0, 4096).replace(/^\s*\n+/g, '');
+        previewArea.value = headSlice.slice(0, 2000) + (rawPreview.length > 2000 ? '\n... (truncated preview)' : '');
         if (inspectorCard) {
             inspectorCard.style.display = 'block';
-            const lineCount = rawPreview ? rawPreview.split('\n').length : 0;
+            let lineCount = rawPreview ? 1 : 0;
+            for (let i = 0; i < rawPreview.length; i++) {
+                if (rawPreview.charCodeAt(i) === 10) lineCount++;
+            }
             const estTokens = Math.max(1, Math.round(rawPreview.length / 4));
             if (inspectorMeta) {
                 inspectorMeta.textContent = `Preview • ${lineCount.toLocaleString()} lines • ~${estTokens.toLocaleString()} tokens`;
@@ -1133,6 +1141,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     });
 
     async function handleAction(actionType) {
+        if (activeAbortController) return;
         const mode = modeSelect.value;
         downloadBtn.disabled = true;
         copyBtn.disabled = true;
@@ -1154,7 +1163,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
             }, offlineOpts, crawlOpts, activeAbortController.signal);
             updateStats(content, label, previewText ?? null);
             renderAuditCard(audit || null);
-            const sizeBytes = new Blob([content]).size;
+            const sizeBytes = (content instanceof Uint8Array) ? content.byteLength : new Blob([content]).size;
 
             if (actionType === 'copy') {
                 const textToCopy = isBinary ? (previewText || '') : content;
@@ -1168,7 +1177,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
 
                 let hostname = 'extracted';
                 try {
-                    hostname = new URL(tab.url).hostname.replace(/[^a-zA-Z0-9.-]/g, '_');
+                    hostname = (new URL(tab.url).hostname || 'local-file').replace(/[^a-zA-Z0-9.-]/g, '_');
                 } catch (e) {}
 
                 const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -1177,9 +1186,9 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
                 if (isBinary || blob.size >= 2 * 1024 * 1024) {
                     const objUrl = URL.createObjectURL(blob);
                     const dlRes = await sendBackgroundMessage({ type: 'START_DOWNLOAD', url: objUrl, filename, saveAs: isSidePanel });
-                    if (dlRes && !dlRes.ok) {
-                        setStatus('Error: ' + dlRes.error, 'error');
-                        sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'error', mode, message: 'Error: ' + dlRes.error } });
+                    if (!dlRes || !dlRes.ok) {
+                        setStatus('Error: ' + (dlRes?.error || 'Download failed (service worker unavailable)'), 'error');
+                        sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'error', mode, message: 'Error: ' + (dlRes?.error || 'Download failed') } });
                     } else {
                         const msg = `Saved ${filename}`;
                         setStatus(msg, 'success');
@@ -1190,9 +1199,9 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
                 } else {
                     const dataUrl = await blobToDataUrl(blob);
                     const dlRes = await sendBackgroundMessage({ type: 'START_DOWNLOAD', url: dataUrl, filename, saveAs: true });
-                    if (dlRes && !dlRes.ok) {
-                        setStatus('Error: ' + dlRes.error, 'error');
-                        sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'error', mode, message: 'Error: ' + dlRes.error } });
+                    if (!dlRes || !dlRes.ok) {
+                        setStatus('Error: ' + (dlRes?.error || 'Download failed (service worker unavailable)'), 'error');
+                        sendBackgroundMessage({ type: 'UPDATE_JOB_STATE', patch: { status: 'error', mode, message: 'Error: ' + (dlRes?.error || 'Download failed') } });
                     } else {
                         const msg = `Saved ${filename}`;
                         setStatus(msg, 'success');
@@ -1282,8 +1291,8 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
             const objUrl = URL.createObjectURL(blob);
             const dlRes = await sendBackgroundMessage({ type: 'START_DOWNLOAD', url: objUrl, filename, saveAs: isSidePanel });
             setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
-            if (dlRes && !dlRes.ok) {
-                setStatus('Error: ' + dlRes.error, 'error');
+            if (!dlRes || !dlRes.ok) {
+                setStatus('Error: ' + (dlRes?.error || 'Download failed (service worker unavailable)'), 'error');
             } else {
                 const label = `Bundle ZIP (${res.report.viewsCount} views • ${res.report.sharedAssetsCount} shared)`;
                 updateStats(res.zipBytes, label, JSON.stringify(res.report, null, 2));
@@ -2373,9 +2382,10 @@ function extractAriaSnapshot() {
         }
     }
 
+    const oneLine = (s) => String(s || '').replace(/[\r\n]+/g, ' ').trim();
     const out = [
-        `# URL: ${location.href}`,
-        `# Title: ${document.title}`,
+        `# URL: ${oneLine(location.href)}`,
+        `# Title: ${oneLine(document.title)}`,
         `# Extracted: ${new Date().toISOString()}`,
         'snapshot:',
         ...(treeLines.length > 0 ? treeLines : ['  - document ""']),
@@ -2404,7 +2414,7 @@ function extractAriaSnapshot() {
 
 
 function inspectPageTelemetry() {
-    const domNodes = document.querySelectorAll('*').length;
+    const domNodes = document.getElementsByTagName ? document.getElementsByTagName('*').length : document.querySelectorAll('*').length;
     const imgs = Array.from(document.querySelectorAll('img'));
     const lazyImages = imgs.filter(img => img.getAttribute('loading') === 'lazy' || img.hasAttribute('data-src') || img.hasAttribute('data-lazy-src')).length;
     const origin = typeof location !== 'undefined' ? location.origin : '';

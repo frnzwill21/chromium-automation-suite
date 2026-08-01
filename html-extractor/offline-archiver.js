@@ -79,7 +79,6 @@
     function pickBestSrcsetUrl(srcset, baseUrl) {
         if (!srcset || typeof srcset !== 'string') return null;
         const candidates = [];
-        const entryRe = /([^\s,][^\s]*?)(?:\s+(\d+(?:\.\d+)?[wx]))?(?=\s*,\s*|\s*$)/gi;
         const tokens = srcset.trim().split(/\s+/);
         let i = 0;
         while (i < tokens.length) {
@@ -257,7 +256,7 @@ function initPosters(){
   }
   triggers.forEach(function(btn){
     btn.addEventListener('click',function(e){
-      var src=btn.getAttribute('data-poster');if(!src)return;
+      var src=(btn.getAttribute('data-poster')||'').trim();if(!src||/^(javascript|vbscript):/i.test(src))return;
       e.preventDefault();
       openModal(src,btn.getAttribute('data-caption')||'');
     });
@@ -315,10 +314,11 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
     }
 
     async function runPool(items, concurrency, worker) {
-        const queue = Array.from(items);
-        const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
-            while (queue.length > 0) {
-                const item = queue.shift();
+        const list = Array.from(items);
+        let cursor = 0;
+        const workers = Array.from({ length: Math.min(concurrency, list.length) }, async () => {
+            while (cursor < list.length) {
+                const item = list[cursor++];
                 await worker(item);
             }
         });
@@ -485,7 +485,7 @@ else{initTabs();initFilters();initPosters();initCapturedPopups();}
             }
         }
 
-        const urlRe = /url\(\s*(?:'([^']*)'|"([^"]*)"|([^)"'\s]+))\s*\)/gi;
+        const urlRe = /url\(\s*(?:'([^']*)'|"([^"]*)"|([^)"']+?))\s*\)/gi;
         const urlTargets = new Set();
         let um;
         while ((um = urlRe.exec(out)) !== null) {

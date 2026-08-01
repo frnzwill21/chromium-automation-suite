@@ -86,9 +86,19 @@
         const localParts = [];
         const centralParts = [];
         let offset = 0;
+        const usedZipNames = new Set();
 
         for (const entry of entries) {
-            const cleanName = String(entry.name || 'file.txt').replace(/\\/g, '/').replace(/^(\.\.\/)+/, '').replace(/^\/+/, '') || 'file.txt';
+            let cleanName = String(entry.name || 'file.txt').replace(/\\/g, '/').replace(/^(\.\.\/)+/, '').replace(/^\/+/, '') || 'file.txt';
+            if (usedZipNames.has(cleanName.toLowerCase())) {
+                const dot = cleanName.lastIndexOf('.');
+                const stem = dot > 0 ? cleanName.slice(0, dot) : cleanName;
+                const ext = dot > 0 ? cleanName.slice(dot) : '';
+                let n = 2;
+                while (usedZipNames.has(`${stem}-${n}${ext}`.toLowerCase())) n++;
+                cleanName = `${stem}-${n}${ext}`;
+            }
+            usedZipNames.add(cleanName.toLowerCase());
             const nameBytes = encoder.encode(cleanName);
             const rawBytes = toUint8Array(entry.data);
             const checksum = crc32(rawBytes);

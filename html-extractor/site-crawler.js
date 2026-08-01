@@ -97,13 +97,19 @@
 
     function extractInternalLinksFromHtml(html, pageUrl, expectedOrigin) {
         if (!html || typeof html !== 'string') return [];
+        let effectiveBase = pageUrl;
+        const baseMatch = html.match(/<base\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i);
+        if (baseMatch) {
+            const rawBase = (baseMatch[1] ?? baseMatch[2] ?? baseMatch[3] ?? '').replace(/&amp;/g, '&');
+            try { effectiveBase = new URL(rawBase, pageUrl).href; } catch (e) {}
+        }
         const links = [];
         const seen = new Set();
         const hrefRe = /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
         let m;
         while ((m = hrefRe.exec(html)) !== null) {
             const rawHref = (m[1] ?? m[2] ?? m[3] ?? '').replace(/&amp;/g, '&');
-            const norm = normalizeRouteUrl(rawHref, pageUrl, expectedOrigin);
+            const norm = normalizeRouteUrl(rawHref, effectiveBase, expectedOrigin);
             if (norm && !seen.has(norm)) {
                 seen.add(norm);
                 links.push(norm);
@@ -118,10 +124,10 @@
         try { expectedOrigin = new URL(currentPageUrl).origin; } catch (e) {}
 
         return html.replace(
-            /(<a\b[^>]*?\bhref\s*=\s*)(?:"([^"]*)"|'([^']*)')/gi,
-            (full, prefix, dq, sq) => {
-                const quote = dq !== undefined ? '"' : "'";
-                const rawHref = (dq !== undefined ? dq : sq).replace(/&amp;/g, '&');
+            /(<a\b[^>]*?\bhref\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi,
+            (full, prefix, dq, sq, uq) => {
+                const quote = sq !== undefined ? "'" : '"';
+                const rawHref = (dq ?? sq ?? uq ?? '').replace(/&amp;/g, '&');
                 if (!rawHref || rawHref.startsWith('#') || /^(javascript|mailto|tel|data):/i.test(rawHref)) {
                     return full;
                 }
@@ -260,13 +266,15 @@
         const capturedPages = [];
         const startedAt = Date.now();
 
-        while (queue.length > 0 && capturedPages.length < maxPages) {
+        let qCursor = 0;
+        while (qCursor < queue.length && capturedPages.length < maxPages) {
             if (signal?.aborted) {
                 throw new Error('Site crawl cancelled by user.');
             }
-            const { url, depth } = queue.shift();
+            const { url, depth } = queue[qCursor++];
+            const remaining = queue.length - qCursor;
             const pageNum = capturedPages.length + 1;
-            const totalKnown = Math.min(maxPages, capturedPages.length + queue.length + 1);
+            const totalKnown = Math.min(maxPages, capturedPages.length + remaining + 1);
             let pathname = '/';
             try { pathname = new URL(url).pathname || '/'; } catch (e) {}
             onProgress?.(`Crawling [${pageNum}/${totalKnown}]: ${pathname}...`);
@@ -294,19 +302,19 @@
             if (customRoutes.length === 0 && depth < maxDepth) {
                 const discovered = extractInternalLinksFromHtml(rawHtml, url, origin);
                 for (const nextUrl of discovered) {
-                    if (!queuedOrVisited.has(nextUrl) && (capturedPages.length + queue.length + 1) < maxPages) {
+                    if (!queuedOrVisited.has(nextUrl) && (capturedPages.length + (queue.length - qCursor) + 1) < maxPages) {
                         queuedOrVisited.add(nextUrl);
                         queue.push({ url: nextUrl, depth: depth + 1 });
                     }
                 }
             }
 
-            onProgress?.(`Archiving [${pageNum}/${Math.min(maxPages, capturedPages.length + queue.length + 1)}]: ${pathname}...`);
+            onProgress?.(`Archiving [${pageNum}/${Math.min(maxPages, capturedPages.length + (queue.length - qCursor) + 1)}]: ${pathname}...`);
             const t1 = Date.now();
             const archived = await archiveHtml(rawHtml, url, {
                 ...options,
                 sharedCaches,
-                onProgress: (subMsg) => onProgress?.(`[${pageNum}/${Math.min(maxPages, capturedPages.length + queue.length + 1)}] ${pathname}: ${subMsg}`)
+                onProgress: (subMsg) => onProgress?.(`[${pageNum}/${Math.min(maxPages, capturedPages.length + (queue.length - qCursor) + 1)}] ${pathname}: ${subMsg}`)
             });
             const archiveMs = Date.now() - t1;
 

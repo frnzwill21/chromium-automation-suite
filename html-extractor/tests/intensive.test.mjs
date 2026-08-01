@@ -730,3 +730,100 @@ test('CRITIC R3 REGRESSION 12: probeInteractiveStates installs and removes captu
         globalThis.document = prevDoc;
     }
 });
+
+
+test('CRITIC R4 REGRESSION 13: SiteCrawler.rewriteInternalLinks rewrites unquoted HTML5 href=/visi_misi attributes', () => {
+    const routeMap = new Map([['https://site.test/visi_misi', 'visi_misi.html']]);
+    const rw = SiteCrawler.rewriteInternalLinks('<nav><a href=/visi_misi>Visi</a><a href=/visi_misi#top>Top</a></nav>', routeMap, 'https://site.test/');
+    assert.ok(rw.includes('href="visi_misi.html"'), rw);
+    assert.ok(rw.includes('href="visi_misi.html#top"'), rw);
+});
+
+test('CRITIC R4 REGRESSION 14: inlineCssResources matches unquoted CSS url(...) containing spaces', async () => {
+    let fetchedUrl = null;
+    const ctx = {
+        stats: { stylesheets: 0, dedupedSheets: 0, assetsInlined: 0, assetsFailed: 0, failedUrls: [], fontsPruned: 0 },
+        inlinedSheetUrls: new Set(),
+        pruneUnusedFonts: false,
+        fetchText: async () => null,
+        fetchDataUrl: async (u) => { fetchedUrl = u; return 'data:image/png;base64,OK'; }
+    };
+    const out = await OfflineArchiver.inlineCssResources('.hero { background: url(/assets/PENCAK SILAT.png); }', 'https://site.test/app.css', ctx);
+    assert.equal(fetchedUrl, 'https://site.test/assets/PENCAK%20SILAT.png');
+    assert.ok(out.includes('url("data:image/png;base64,OK")'));
+});
+
+test('CRITIC R4 REGRESSION 15: background.js handleFetchAsset enforces maxBytes on text responses without content-length header', async () => {
+    const bigText = await Background.handleFetchAsset({
+        url: 'https://site.test/huge.css',
+        responseType: 'text',
+        maxBytes: 20
+    }, async () => ({
+        ok: true,
+        headers: { get: (k) => k === 'content-type' ? 'text/css' : null },
+        text: async () => 'x'.repeat(100)
+    }));
+    assert.equal(bigText.ok, false);
+    assert.ok(bigText.error.includes('exceeds max size'));
+});
+
+
+test('CRITIC R5 REGRESSION 16: ZipWriter auto-deduplicates duplicate entry names inside a single archive', async () => {
+    const zipBytes = await ZipWriter.createZip([
+        { name: 'index.html', data: '<h1>1</h1>' },
+        { name: 'index.html', data: '<h1>2</h1>' },
+        { name: 'INDEX.HTML', data: '<h1>3</h1>' }
+    ]);
+    const tmp = '/tmp/r5_dedup_names.zip';
+    fs.writeFileSync(tmp, zipBytes);
+    const pyOut = execFileSync('python3', ['-c', `
+import zipfile
+with zipfile.ZipFile('${tmp}') as zf:
+    assert zf.testzip() is None
+    names = zf.namelist()
+    assert len(names) == len(set(n.lower() for n in names)) == 3, names
+    print("DEDUP_ZIP_OK", names)
+`], { encoding: 'utf8' });
+    assert.ok(pyOut.includes('DEDUP_ZIP_OK'));
+});
+
+test('CRITIC R5 REGRESSION 17 (SECURITY): extractAriaSnapshot neutralizes newline YAML injection in document.title & URL', () => {
+    const jsyaml = require(path.join(extractorDir, '..', 'yaml-automator', 'js-yaml.min.js'));
+    const prevDoc = globalThis.document;
+    const prevLoc = globalThis.location;
+    globalThis.location = { href: 'https://example.com/a\ninjected: true' };
+    globalThis.document = {
+        title: 'Title\nfake_key: 123',
+        body: { childNodes: [] },
+        documentElement: { childNodes: [] },
+        querySelectorAll: () => [],
+        evaluate: () => ({ numberValue: 0 })
+    };
+    try {
+        Popup.installLocatorHelpers();
+        const snap = Popup.extractAriaSnapshot();
+        const parsed = jsyaml.load(snap.yaml);
+        assert.equal(parsed.injected, undefined);
+        assert.equal(parsed.fake_key, undefined);
+        assert.ok(Array.isArray(parsed.snapshot));
+    } finally {
+        globalThis.document = prevDoc;
+        globalThis.location = prevLoc;
+    }
+});
+
+test('CRITIC R5 REGRESSION 18: SiteCrawler.extractInternalLinksFromHtml respects <base href> for relative links', () => {
+    const html = '<html><head><base href="https://site.test/app/"></head><body><a href="dashboard">Dash</a></body></html>';
+    const links = SiteCrawler.extractInternalLinksFromHtml(html, 'https://site.test/', 'https://site.test');
+    assert.deepEqual(links, ['https://site.test/app/dashboard']);
+});
+
+test('CRITIC R5 REGRESSION 19 (SECURITY): Offline UI Shim initPosters blocks javascript:/vbscript: poster URLs', () => {
+    const shim = OfflineArchiver.buildOfflineInteractiveShim();
+    assert.ok(shim.includes('javascript|vbscript'));
+});
+
+test('CRITIC R5 REGRESSION 20: popup.js handleAction guards against re-entrant concurrent execution', () => {
+    const popSrc = fs.readFileSync(path.join(extractorDir, 'popup.js'), 'utf8');
+    assert.ok(popSrc.includes('if (activeAbortController) return;'));
+});

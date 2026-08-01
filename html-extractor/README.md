@@ -1,4 +1,4 @@
-# HTML & Content Extractor Pro (v3.2.3)
+# HTML & Content Extractor Pro (v3.2.7)
 
 Manifest V3 Chromium extension for zero-leak offline web archiving, multi-page site crawling, interactive popup/expandable harvesting, AI-ready Markdown/ARIA extraction, and Taurus/YAML Automator locator generation.
 

@@ -143,6 +143,9 @@ async function handleFetchAsset(request, fetchImpl = globalThis.fetch) {
         }
 
         const text = await res.text();
+        if (text.length > maxBytes) {
+            return { ok: false, error: `Asset exceeds max size (${maxBytes} bytes)` };
+        }
         return { ok: true, data: text, contentType: cleanCt || 'text/plain', sizeBytes: text.length };
     } catch (err) {
         return { ok: false, error: err?.message || String(err) };
