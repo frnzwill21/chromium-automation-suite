@@ -18,7 +18,7 @@
             </div>
         </div>
         <div class="header-actions">
-            <span class="badge">v3.2</span>
+            <span class="badge">v3.3</span>
             <button type="button" id="themeToggleBtn" class="icon-btn" title="Toggle Dark / Light theme" aria-label="Toggle theme">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
             </button>
@@ -59,7 +59,7 @@
                 </span>
                 <span class="mode-card-text">
                     <span class="mode-card-title">Offline HTML</span>
-                    <span class="mode-card-sub">Single-file archive</span>
+                    <span class="mode-card-sub">Single-file</span>
                 </span>
             </button>
             <button type="button" class="mode-card" data-mode="site-crawl" role="tab" aria-selected="false">
@@ -68,7 +68,7 @@
                 </span>
                 <span class="mode-card-text">
                     <span class="mode-card-title">Site ZIP</span>
-                    <span class="mode-card-sub">Multi-page crawl</span>
+                    <span class="mode-card-sub">Multi-page</span>
                 </span>
             </button>
         </div>
@@ -84,10 +84,9 @@
         <p id="modeHint" class="mode-hint">Self-contained HTML with inlined CSS, images, pruned fonts &amp; zero network leaks.</p>
 
         <div id="quickPresets" class="quick-presets">
-            <span class="qp-label">Quick:</span>
             <button type="button" class="qp-chip" data-preset="fast">Fast</button>
             <button type="button" class="qp-chip" data-preset="zero-leak">Zero-Leak</button>
-            <button type="button" class="qp-chip" data-preset="deep">Deep Interactive</button>
+            <button type="button" class="qp-chip" data-preset="deep">Deep</button>
             <button type="button" class="qp-chip" data-preset="ai">AI Ready</button>
         </div>
 
@@ -107,7 +106,7 @@
         <button id="pickerBtn" class="btn-picker">
             <span class="picker-left">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/></svg>
-                <span>Element Selector Picker</span>
+                <span>Element Picker</span>
             </span>
             <kbd>Ctrl+Shift+X</kbd>
         </button>
@@ -164,8 +163,8 @@
             <div class="crawl-field">
                 <label for="crawlMaxDepth">Depth</label>
                 <select id="crawlMaxDepth">
-                    <option value="1" selected>1 (Direct)</option>
-                    <option value="2">2 (Nested)</option>
+                    <option value="1" selected>1 level</option>
+                    <option value="2">2 levels</option>
                 </select>
             </div>
             <div class="crawl-field">
@@ -221,9 +220,8 @@
     </section>
 
     <footer class="footer">
-        <span><kbd>Ctrl+Shift+E</kbd> Side Panel</span>
-        <span>&bull;</span>
-        <span><kbd>Ctrl+Shift+X</kbd> Picker</span>
+        <span class="footer-item"><kbd>Ctrl+Shift+E</kbd> Side Panel</span>
+        <span class="footer-item"><kbd>Ctrl+Shift+X</kbd> Picker</span>
     </footer>
 
     <script src="lib/purify.min.js"></script>
