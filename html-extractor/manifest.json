@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "HTML & Content Extractor Pro",
+  "name": "Re:Collector",
   "version": "3.3.0",
   "description": "Zero-leak Offline Single-File HTML Archives, Multi-Page Site ZIP Crawler with Shared Assets, Manual Multi-State Bundles, Live Page Telemetry, Visual Mode Grid, Quick Presets, Interactive Popup/Expandable Harvester, Auto-Scroll Lazy Hydrator, AI Markdown, ARIA Snapshot YAML, Metadata JSON, and YAML Automator Bridge.",
   "icons": {
@@ -40,7 +40,7 @@
         "default": "Ctrl+Shift+E",
         "mac": "Command+Shift+E"
       },
-      "description": "Open HTML Extractor Pro Side Panel"
+      "description": "Open Re:Collector Side Panel"
     },
     "toggle-picker": {
       "suggested_key": {

@@ -4,7 +4,7 @@ A powerful pair of **Manifest V3 Chromium extensions** designed for web scraping
 
 ## Extensions Included
 
-### 1. HTML & Content Extractor Pro (`html-extractor/`)
+### 1. Re:Collector (`html-extractor/`)
 Capture web pages in multiple formats with one click:
 - **Offline Archive (Single-File HTML)**: Self-contained `.html` archive with inlined external CSS (`<link rel="stylesheet">`), recursive `@import` rules, `url(...)` fonts/images as Base64 data URIs, `<canvas>` snapshots, Shadow DOM styles, absolute links, and `download_date`/`source_url` metadata.
 - **Full DOM HTML**: Serializes the complete live DOM including **Shadow DOM** (Declarative Shadow DOM), **Constructable Stylesheets** (`adoptedStyleSheets`), **`<canvas>` snapshots**, live **`<dialog open>`** & `<input>` / `<textarea>` / `<select>` states, `<template>`, and same-origin **iframes**.
@@ -36,7 +36,7 @@ A full Side Panel browser automation studio powered by **[js-yaml](https://githu
 2. Open `chrome://extensions/` in your Chromium browser.
 3. Enable **Developer mode** (top-right toggle).
 4. Click **Load unpacked** and select:
-   - `html-extractor/` for **HTML & Content Extractor Pro**
+   - `html-extractor/` for **Re:Collector**
    - `yaml-automator/` for **YAML Automator Studio**
 
 ## Example Workflow

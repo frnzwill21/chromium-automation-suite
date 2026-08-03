@@ -195,7 +195,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
         chrome.contextMenus.removeAll(() => {
             chrome.contextMenus.create({
                 id: 'he-open-sidepanel',
-                title: 'Open HTML Extractor Pro Side Panel',
+                title: 'Open Re:Collector Side Panel',
                 contexts: ['page', 'selection']
             });
             chrome.contextMenus.create({

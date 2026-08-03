@@ -2147,7 +2147,7 @@ function injectElementPicker() {
     const toast = document.createElement('div');
     toast.setAttribute('data-html-extractor-ui', 'true');
     toast.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483647;background:#0f172a;color:#f8fafc;padding:10px 14px;border-radius:8px;font:12px/1.4 sans-serif;border:1px solid #10b981;box-shadow:0 4px 20px rgba(0,0,0,0.4);max-width:420px;word-break:break-word;';
-    toast.textContent = 'HTML Extractor Picker: Click any element to copy YAML locators (ESC to cancel)';
+    toast.textContent = 'Re:Collector Picker: Click any element to copy YAML locators (ESC to cancel)';
     document.body.appendChild(toast);
 
     const interactiveSelector = 'button,a,select,input,textarea,[role="button"],[role="combobox"],[role="option"],[role="menuitem"]';
