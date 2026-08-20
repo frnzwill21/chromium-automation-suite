@@ -1,357 +1,1494 @@
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+/**
+ * Re:Play v3.0.0 — MV3 Service Worker & Hardened Automation Engine
+ * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
+ * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
+ * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
+ * and Direct External Re:Collector Handoff.
+ */
+importScripts('js-yaml.min.js', 'replay-core.js');
 
-let isAborted = false;
+const { parseDurationMs, isSafeNavigableUrl, resolveVariables } = self.RePlayCore;
+
 let isRunning = false;
+let isAborted = false;
+let isRecording = false;
+let recordingTabId = null;
+let stepSessionVars = {};
 
-function sendLog(msg, level = 'info') { chrome.runtime.sendMessage({ type: 'LOG', msg, level }).catch(() => {}); }
-function sendProgress(current, total, cycle) { chrome.runtime.sendMessage({ type: 'PROGRESS', current, total, cycle }).catch(() => {}); }
-function sendExtracted(key, value) { chrome.runtime.sendMessage({ type: 'EXTRACTED_DATA', key, value }).catch(() => {}); }
+// --- Side Panel & Context Menu Setup ---
+chrome.sidePanel?.setPanelBehavior?.({ openPanelOnActionClick: true }).catch(() => {});
 
-chrome.runtime.onMessage.addListener((message) => {
-    if (message.type === 'RUN_AUTOMATION') {
-        if (isRunning) { sendLog('Automation is already running.', 'error'); return; }
-        isAborted = false;
-        runAutomation(message.actions, message.loop, message.stepDelay || 300);
-    } else if (message.type === 'STOP_AUTOMATION') {
-        isAborted = true; sendLog('Stop requested by user...', 'info');
-    } else if (message.type === 'START_RECORDING') {
-        startRecording();
-    } else if (message.type === 'STOP_RECORDING') {
-        stopRecording();
-    } else if (message.type === 'RECORDED_EVENT') {
-        chrome.runtime.sendMessage(message).catch(() => {});
-    }
+chrome.runtime.onInstalled.addListener(() => {
+  try {
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({
+        id: 'replay-open-panel',
+        title: 'Open Re:Play Studio',
+        contexts: ['page', 'selection', 'editable']
+      });
+    });
+  } catch {
+    // Ignore in restricted contexts
+  }
 });
 
-async function startRecording() {
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'replay-open-panel' && tab?.windowId) {
+    chrome.sidePanel?.open?.({ windowId: tab.windowId }).catch(() => {});
+  }
+});
+
+chrome.commands?.onCommand.addListener(async (command) => {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (command === 'open-sidepanel' && tab?.windowId) {
+    chrome.sidePanel?.open?.({ windowId: tab.windowId }).catch(() => {});
+  } else if (command === 'toggle-record' && tab?.id) {
+    if (isRecording) {
+      await stopRecording();
+      broadcast({ type: 'RECORDING_STATE', isRecording: false });
+    } else {
+      await startRecording(tab.id);
+      broadcast({ type: 'RECORDING_STATE', isRecording: true, startUrl: tab.url || '' });
+    }
+  }
+});
+
+// Auto-reattach Smart Recorder across page navigations while recording
+chrome.tabs?.onUpdated?.addListener((tabId, info, tab) => {
+  if (!isRecording || tabId !== recordingTabId) return;
+  if (info.status === 'complete' && tab?.url && /^https?:/i.test(tab.url)) {
+    chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: injectSmartRecorder
+    }).then(() => {
+      sendLog(`Recorder re-attached after navigation → ${tab.url}`, 'info');
+    }).catch(() => {});
+  }
+});
+
+// Auto-stop & flush recording if the recorded tab is closed
+chrome.tabs?.onRemoved?.addListener((tabId) => {
+  if (isRecording && tabId === recordingTabId) {
+    isRecording = false;
+    recordingTabId = null;
+    sendLog('Recorded tab closed — finalizing captured actions.', 'warn');
+    broadcast({ type: 'RECORDING_STATE', isRecording: false });
+  }
+});
+
+// --- Direct 1-Click Handoff Listener from Re:Collector ---
+chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
+  if (!msg || msg.type !== 'RECOLLECTOR_HANDOFF') return false;
+  const payload = {
+    payloadType: msg.payloadType || 'scenario',
+    data: msg.data,
+    fromExtensionId: sender?.id || '',
+    receivedAt: Date.now()
+  };
+  chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
+    broadcast({ type: 'EXTERNAL_HANDOFF', payload });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '3.0.0' });
+  });
+  return true;
+});
+
+
+// --- v3.0.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+const SCHEDULE_KEY = 'replay_schedule_cfg';
+const HISTORY_KEY = 'replay_run_history';
+
+async function saveRunHistory(record) {
+  try {
+    const res = await chrome.storage.local.get([HISTORY_KEY]);
+    const list = Array.isArray(res?.[HISTORY_KEY]) ? res[HISTORY_KEY] : [];
+    list.unshift(record);
+    if (list.length > 20) list.length = 20;
+    await chrome.storage.local.set({ [HISTORY_KEY]: list });
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+async function sendWebhookIfConfigured(webhookUrl, payload) {
+  if (!webhookUrl || typeof webhookUrl !== 'string') return;
+  const trimmed = webhookUrl.trim();
+  if (!/^https:\/\//i.test(trimmed) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|\/)/i.test(trimmed)) {
+    sendLog(`Webhook skipped: URL must be https:// (got ${trimmed})`, 'warn');
+    return;
+  }
+  try {
+    const resp = await fetch(trimmed, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    sendLog(`Webhook delivered (${resp.status}) → ${trimmed}`, resp.ok ? 'success' : 'warn');
+  } catch (err) {
+    sendLog(`Webhook failed: ${err.message}`, 'error');
+  }
+}
+
+chrome.alarms?.onAlarm?.addListener(async (alarm) => {
+  if (alarm?.name !== 'replay-scheduled-run') return;
+  if (isRunning) return;
+  try {
+    const res = await chrome.storage.local.get([SCHEDULE_KEY, 'replay_yaml_draft', 'replay_runtime_vars', 'replay_external_refs']);
+    const cfg = res?.[SCHEDULE_KEY];
+    if (!cfg || !cfg.enabled) return;
+    const yamlText = cfg.yaml || res?.replay_yaml_draft || '';
+    const parsed = self.RePlayCore.parseYamlDocument(yamlText, self.jsyaml);
+    if (!parsed.ok) return;
+    const norm = self.RePlayCore.normalizeActions(parsed, {
+      scenarioName: cfg.scenarioName || '__ALL__',
+      runtimeVars: res?.replay_runtime_vars || {},
+      externalRefs: res?.replay_external_refs || {}
+    });
+    if (!norm.ok) return;
+    const tempTab = await chrome.tabs.create({ url: 'about:blank', active: false });
     try {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (!tab || !tab.id) { sendLog('No active tab to record.', 'error'); return; }
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: injectRecorder });
-        sendLog(`Recording started on ${tab.url}`, 'success');
-    } catch (err) { sendLog(`Failed to start recorder: ${err.message}`, 'error'); }
+      await runBatchAutomation([{ rowIndex: 0, steps: norm.steps }], tempTab.id, {
+        webhookUrl: cfg.webhookUrl || '',
+        scheduled: true
+      });
+    } finally {
+      if (tempTab?.id) chrome.tabs.remove(tempTab.id).catch(() => {});
+    }
+  } catch {
+    // Ignore alarm errors
+  }
+});
+
+// --- Messaging ---
+function broadcast(payload) {
+  chrome.runtime.sendMessage(payload).catch(() => {});
+}
+
+function sendLog(text, level = 'info') {
+  broadcast({ type: 'LOG', text, level, ts: Date.now() });
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || !msg.type) return false;
+
+  if (msg.type === 'START_AUTOMATION') {
+    if (isRunning) {
+      sendResponse({ status: 'already_running' });
+      return true;
+    }
+    const runs = Array.isArray(msg.runs) && msg.runs.length > 0
+      ? msg.runs
+      : [{ rowIndex: 0, steps: msg.actions || [] }];
+    runBatchAutomation(runs, msg.tabId, { continueOnRowError: Boolean(msg.continueOnRowError) });
+    sendResponse({ status: 'started' });
+    return true;
+  }
+
+  if (msg.type === 'RUN_SINGLE_STEP') {
+    if (isRunning) {
+      sendResponse({ status: 'busy' });
+      return true;
+    }
+    runSingleStep(msg.action, msg.tabId, Boolean(msg.resetSession))
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg.type === 'STOP_AUTOMATION') {
+    isAborted = true;
+    sendLog('Stop requested — aborting active step...', 'warn');
+    sendResponse({ status: 'stopping' });
+    return true;
+  }
+
+  if (msg.type === 'HIGHLIGHT_LOCATORS') {
+    highlightOnTab(msg.locators || [], msg.tabId, msg.frame || null)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg.type === 'START_RECORDING') {
+    startRecording(msg.tabId)
+      .then((res) => sendResponse(res))
+      .catch((err) => sendResponse({ status: 'error', error: err.message }));
+    return true;
+  }
+
+  if (msg.type === 'STOP_RECORDING') {
+    stopRecording()
+      .then(() => sendResponse({ status: 'stopped' }))
+      .catch(() => sendResponse({ status: 'stopped' }));
+    return true;
+  }
+
+  if (msg.type === 'SAVE_SCHEDULE') {
+    const cfg = msg.config || {};
+    chrome.storage.local.set({ [SCHEDULE_KEY]: cfg }, () => {
+      chrome.alarms?.clear('replay-scheduled-run', () => {
+        if (cfg.enabled && Number(cfg.intervalMinutes) >= 1) {
+          chrome.alarms?.create('replay-scheduled-run', { periodInMinutes: Math.max(1, Number(cfg.intervalMinutes)) });
+        }
+        sendResponse({ ok: true });
+      });
+    });
+    return true;
+  }
+
+  if (msg.type === 'GET_SCHEDULE') {
+    chrome.storage.local.get([SCHEDULE_KEY, HISTORY_KEY], (res) => {
+      sendResponse({ schedule: res?.[SCHEDULE_KEY] || null, history: res?.[HISTORY_KEY] || [] });
+    });
+    return true;
+  }
+
+  if (msg.type === 'GET_STATE') {
+    sendResponse({ isRunning, isRecording });
+    return true;
+  }
+
+  if (msg.type === 'RECORDED_EVENT' && isRecording && (!recordingTabId || !sender?.tab?.id || sender.tab.id === recordingTabId)) {
+    broadcast({ type: 'RECORDED_EVENT', event: msg.event });
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  return false;
+});
+
+// --- Interruptible Sleep & Tab Load ---
+async function interruptibleSleep(ms) {
+  const step = 50;
+  let elapsed = 0;
+  while (elapsed < ms) {
+    if (isAborted) return false;
+    const chunk = Math.min(step, ms - elapsed);
+    await new Promise((r) => setTimeout(r, chunk));
+    elapsed += chunk;
+  }
+  return !isAborted;
+}
+
+/**
+ * Race-free navigation waiter: attaches tabs.onUpdated BEFORE triggering navigation,
+ * waits for a loading->complete transition (with a safe fallback if navigation is a same-page no-op).
+ */
+async function runNavigationAndWait(tabId, navFn, timeoutMs = 20000) {
+  let sawLoading = false;
+  let settled = false;
+  let finishRef = null;
+
+  const waitPromise = new Promise((resolve) => {
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      clearInterval(abortCheck);
+      clearTimeout(noOpTimer);
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    finishRef = finish;
+
+    const onUpdated = (updatedId, info) => {
+      if (updatedId !== tabId) return;
+      if (info.status === 'loading') {
+        sawLoading = true;
+      } else if (info.status === 'complete' && sawLoading) {
+        finish(true);
+      }
+    };
+
+    const abortCheck = setInterval(() => {
+      if (isAborted) finish(false);
+    }, 80);
+
+    // If the URL was a hash change / already loaded and never emitted 'loading', resolve cleanly after 1.2s
+    const noOpTimer = setTimeout(async () => {
+      if (settled || sawLoading) return;
+      try {
+        const t = await chrome.tabs.get(tabId);
+        if (t && t.status === 'complete') finish(true);
+      } catch {
+        // Ignore
+      }
+    }, 1200);
+
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    chrome.tabs.onUpdated.addListener(onUpdated);
+  });
+
+  try {
+    await navFn();
+  } catch (err) {
+    if (finishRef) finishRef(false);
+    throw err;
+  }
+  return waitPromise;
+}
+
+async function resolveTargetTab(tabId) {
+  if (tabId) {
+    try {
+      const t = await chrome.tabs.get(tabId);
+      if (t) return t;
+    } catch {
+      // Fallback to active tab
+    }
+  }
+  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!active || !active.id) throw new Error('No active browser tab found.');
+  return active;
+}
+
+function assertScriptableUrl(url) {
+  if (!url) return;
+  if (/^(chrome|edge|brave|about|chrome-extension):/i.test(url)) {
+    throw new Error(`Cannot automate restricted browser page (${url}). Navigate to an http(s) page first.`);
+  }
+}
+
+async function captureFailureScreenshot(tabId, stepIndex, actionType, errorMsg) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || tab.windowId === undefined) return;
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
+    if (dataUrl) {
+      broadcast({
+        type: 'FAILURE_SCREENSHOT',
+        dataUrl,
+        stepIndex,
+        actionType,
+        error: errorMsg,
+        ts: Date.now()
+      });
+    }
+  } catch {
+    // Capture can fail if tab is not active/focused
+  }
+}
+
+// --- Batch & Single-Run Automation Runner (Control Flow + Dynamic Vars + Resilient Batch) ---
+async function runBatchAutomation(runs, tabId, opts = {}) {
+  isRunning = true;
+  isAborted = false;
+  const totalRuns = runs.length;
+  const continueOnRowError = Boolean(opts.continueOnRowError);
+  const grandTotal = runs.reduce((acc, r) => acc + (r.steps?.length || 0), 0);
+  const runStartedAt = new Date().toISOString();
+  const runStartMs = Date.now();
+  const traceSteps = [];
+  const runExtracted = [];
+  let completedGlobal = 0;
+  let passedRows = 0;
+  let failedRows = 0;
+
+  sendLog(
+    totalRuns > 1
+      ? `Starting Re:Play batch run (${totalRuns} rows, ${grandTotal} steps${continueOnRowError ? ', continue-on-row-error ON' : ''})...`
+      : `Starting Re:Play run (${grandTotal} step${grandTotal === 1 ? '' : 's'})...`,
+    'info'
+  );
+
+  try {
+    const tab = await resolveTargetTab(tabId);
+    const targetTabId = tab.id;
+
+    for (let rIdx = 0; rIdx < totalRuns; rIdx++) {
+      const run = runs[rIdx];
+      const steps = run.steps || [];
+      const rowNum = (run.rowIndex ?? rIdx) + 1;
+      const sessionVars = { ...(run.rowVars || {}) };
+      let rowFailed = false;
+
+      if (totalRuns > 1) {
+        sendLog(`--- Dataset Row ${rowNum}/${totalRuns} ---`, 'info');
+      }
+
+      for (let i = 0; i < steps.length; i++) {
+        if (isAborted) {
+          sendLog('Automation aborted by user.', 'warn');
+          broadcast({ type: 'AUTOMATION_DONE', status: 'aborted', completed: completedGlobal, total: grandTotal });
+          return;
+        }
+
+        const step = steps[i];
+        broadcast({
+          type: 'STEP_PROGRESS',
+          rowIndex: rIdx,
+          totalRows: totalRuns,
+          stepIndex: i,
+          total: steps.length,
+          globalIndex: completedGlobal,
+          grandTotal,
+          actionType: step.type,
+          status: 'running'
+        });
+
+        const stepStartMs = Date.now();
+        const outcome = await runStepWithRetry(step, targetTabId, i, steps.length, rowNum, sessionVars, runExtracted);
+        traceSteps.push({
+          type: step.type,
+          status: outcome.ok ? 'passed' : 'failed',
+          durationMs: Date.now() - stepStartMs,
+          detail: outcome.detail || '',
+          healed: Boolean(outcome.healed),
+          error: outcome.error || ''
+        });
+
+        if (isAborted) {
+          sendLog('Automation aborted by user.', 'warn');
+          broadcast({ type: 'AUTOMATION_DONE', status: 'aborted', completed: completedGlobal, total: grandTotal });
+          return;
+        }
+
+        if (!outcome.ok) {
+          if (step.continueOnError) {
+            sendLog(`Step ${i + 1} [${step.type}] failed (continueOnError=true): ${outcome.error}`, 'warn');
+          } else {
+            sendLog(`Step ${i + 1}/${steps.length} [${step.type}] failed: ${outcome.error}`, 'error');
+            await captureFailureScreenshot(targetTabId, i, step.type, outcome.error);
+            rowFailed = true;
+            if (totalRuns > 1 && continueOnRowError) {
+              const remainingInRow = steps.length - i;
+              completedGlobal += remainingInRow;
+              sendLog(`Row ${rowNum} failed — skipped ${remainingInRow} remaining step(s), continuing to next dataset row...`, 'warn');
+              break;
+            }
+            broadcast({
+              type: 'STEP_PROGRESS',
+              rowIndex: rIdx,
+              totalRows: totalRuns,
+              stepIndex: i,
+              total: steps.length,
+              globalIndex: completedGlobal,
+              grandTotal,
+              actionType: step.type,
+              status: 'failed',
+              error: outcome.error
+            });
+            const failTrace = {
+              id: `run_${runStartMs}`,
+              startedAt: runStartedAt,
+              durationMs: Date.now() - runStartMs,
+              status: 'failed',
+              passedSteps: completedGlobal,
+              totalSteps: grandTotal,
+              extracted: runExtracted,
+              traceSteps
+            };
+            await saveRunHistory(failTrace);
+            broadcast({ type: 'RUN_TRACE', trace: failTrace });
+            broadcast({ type: 'AUTOMATION_DONE', status: 'failed', completed: completedGlobal, total: grandTotal, error: outcome.error });
+            return;
+          }
+        }
+
+        completedGlobal++;
+        broadcast({
+          type: 'STEP_PROGRESS',
+          rowIndex: rIdx,
+          totalRows: totalRuns,
+          stepIndex: i,
+          total: steps.length,
+          globalIndex: completedGlobal,
+          grandTotal,
+          actionType: step.type,
+          status: 'passed'
+        });
+      }
+
+      if (rowFailed) failedRows++;
+      else passedRows++;
+    }
+
+    const summary = totalRuns > 1
+      ? `Batch finished: ${passedRows} passed, ${failedRows} failed (${completedGlobal} steps).`
+      : `All ${completedGlobal} step(s) completed successfully.`;
+    sendLog(summary, failedRows > 0 ? 'warn' : 'success');
+    const finalStatus = failedRows > 0 ? 'completed_with_errors' : 'completed';
+    const traceRecord = {
+      id: `run_${runStartMs}`,
+      startedAt: runStartedAt,
+      durationMs: Date.now() - runStartMs,
+      status: finalStatus,
+      passedSteps: completedGlobal,
+      totalSteps: grandTotal,
+      extracted: runExtracted,
+      traceSteps
+    };
+    await saveRunHistory(traceRecord);
+    broadcast({ type: 'RUN_TRACE', trace: traceRecord });
+    if (opts.webhookUrl) {
+      await sendWebhookIfConfigured(opts.webhookUrl, { source: 'Re:Play v4.0', ...traceRecord });
+    }
+    broadcast({
+      type: 'AUTOMATION_DONE',
+      status: finalStatus,
+      completed: completedGlobal,
+      total: grandTotal,
+      passedRows,
+      failedRows
+    });
+  } catch (err) {
+    sendLog(`Runner error: ${err.message}`, 'error');
+    broadcast({ type: 'AUTOMATION_DONE', status: 'failed', error: err.message });
+  } finally {
+    isRunning = false;
+    isAborted = false;
+  }
+}
+
+async function runStepWithRetry(step, tabId, index, total, rowNum, sessionVars, runExtracted = null) {
+  const maxRetries = Number(step.retry) || 0;
+  const retryDelay = Number(step.retryDelay) || 500;
+  let lastErr = null;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (isAborted) return { ok: false, error: 'Aborted' };
+    try {
+      if (attempt > 0) {
+        sendLog(`Retry ${attempt}/${maxRetries} for step ${index + 1} [${step.type}]...`, 'warn');
+        const ok = await interruptibleSleep(retryDelay);
+        if (!ok) return { ok: false, error: 'Aborted' };
+      }
+      const stepMeta = await executeStep(step, tabId, index, total, rowNum, sessionVars, runExtracted);
+      return { ok: true, ...(stepMeta || {}) };
+    } catch (err) {
+      lastErr = err;
+      if (isAborted) return { ok: false, error: 'Aborted' };
+    }
+  }
+  return { ok: false, error: lastErr?.message || 'Step failed.' };
+}
+
+async function runSingleStep(step, tabId, resetSession = false) {
+  isRunning = true;
+  isAborted = false;
+  if (resetSession) stepSessionVars = {};
+  try {
+    const tab = await resolveTargetTab(tabId);
+    await executeStep(step, tab.id, step.stepIndex || 0, 1, 1, stepSessionVars);
+    return { ok: true };
+  } catch (err) {
+    sendLog(`Step [${step?.type}] failed: ${err.message}`, 'error');
+    return { ok: false, error: err.message };
+  } finally {
+    isRunning = false;
+    isAborted = false;
+  }
+}
+
+async function highlightOnTab(locators, tabId, frame = null) {
+  const tab = await resolveTargetTab(tabId);
+  assertScriptableUrl(tab.url);
+  return execPageAction(tab.id, 'highlight', { locators, frame });
+}
+
+// --- Step Dispatcher (with Dynamic Session Vars, Control Flow & Network Idle) ---
+async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = {}, runExtracted = null) {
+  const { type } = step;
+  // Dynamically interpolate any variables produced by earlier storeVar / extractText steps
+  const param = (type === 'ifExists' || type === 'ifVisible')
+    ? step.param
+    : resolveVariables(step.param, sessionVars);
+  const prefix = `[${index + 1}/${total}] ${type}`;
+
+  // Store Variable (Dynamic Runtime State)
+  if (type === 'storeVar') {
+    const varName = param?.name || param?.key;
+    if (!varName) throw new Error('storeVar requires a "name" field.');
+    const val = String(param?.value ?? '');
+    sessionVars[varName] = val;
+    sendLog(`${prefix} \${${varName}} = "${val.slice(0, 80)}"`, 'success');
+    return;
+  }
+
+  // Conditional Branching: ifExists / ifVisible
+  if (type === 'ifExists' || type === 'ifVisible') {
+    const tab = await chrome.tabs.get(tabId);
+    assertScriptableUrl(tab?.url);
+    const condOnly = { ...param };
+    delete condOnly.then;
+    delete condOnly.else;
+    const resolvedCond = resolveVariables(condOnly, sessionVars);
+    const locs = normalizeParamLocators(resolvedCond);
+    if (locs.length === 0) throw new Error(`${type} requires locators or ref.`);
+    const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null });
+    const conditionMet = type === 'ifVisible' ? (check.found && check.visible) : Boolean(check.found);
+    const branch = conditionMet ? (param?.then || []) : (param?.else || []);
+    sendLog(`${prefix} → ${conditionMet ? 'TRUE (then)' : 'FALSE (else)'} [${branch.length} step(s)]`, 'info');
+    for (let bIdx = 0; bIdx < branch.length; bIdx++) {
+      if (isAborted) throw new Error('Aborted');
+      const sub = branch[bIdx];
+      const subOutcome = await runStepWithRetry(sub, tabId, bIdx, branch.length, rowNum, sessionVars, runExtracted);
+      if (!subOutcome.ok && !sub.continueOnError) {
+        throw new Error(`Branch step [${sub.type}] failed: ${subOutcome.error}`);
+      }
+    }
+    return;
+  }
+
+  if (type === 'go') {
+    const url = typeof param === 'string' ? param : param?.url;
+    if (!isSafeNavigableUrl(url)) {
+      throw new Error(`Blocked unsafe or invalid URL: "${url}" (only http/https allowed).`);
+    }
+    sendLog(`${prefix} → ${url}`, 'info');
+    const loaded = await runNavigationAndWait(tabId, () => chrome.tabs.update(tabId, { url }), parseDurationMs(param?.timeout, 20000));
+    if (isAborted) throw new Error('Aborted');
+    if (!loaded) sendLog(`${prefix}: page load timed out, continuing...`, 'warn');
+    return;
+  }
+
+  if (type === 'reload') {
+    sendLog(`${prefix}: reloading tab`, 'info');
+    await runNavigationAndWait(tabId, () => chrome.tabs.reload(tabId), 20000);
+    return;
+  }
+
+  if (type === 'goBack') {
+    sendLog(`${prefix}: navigating back`, 'info');
+    await runNavigationAndWait(tabId, () => chrome.tabs.goBack(tabId), 15000);
+    return;
+  }
+
+  if (type === 'pauseFor') {
+    const ms = parseDurationMs(param, 1000);
+    sendLog(`${prefix} ${ms}ms`, 'info');
+    const ok = await interruptibleSleep(ms);
+    if (!ok) throw new Error('Aborted');
+    return;
+  }
+
+  if (type === 'assertUrl') {
+    const tab = await chrome.tabs.get(tabId);
+    const currentUrl = tab?.url || '';
+    const expected = typeof param === 'string' ? param : (param?.expected || param?.contains || '');
+    const exact = Boolean(param && typeof param === 'object' && param.exact);
+    const matched = exact ? currentUrl === expected : currentUrl.includes(expected);
+    if (!matched) {
+      throw new Error(`URL assertion failed. Expected "${expected}", got "${currentUrl}".`);
+    }
+    sendLog(`${prefix} ✓ matched "${expected}"`, 'success');
+    return;
+  }
+
+  const tab = await chrome.tabs.get(tabId);
+  assertScriptableUrl(tab?.url);
+
+  // Smart Network Idle Wait (interruptible quiet-window monitor via PerformanceResourceTiming)
+  if (type === 'waitForNetworkIdle') {
+    const quietMs = parseDurationMs(param?.quietMs ?? param?.quiet, 500);
+    const timeoutMs = parseDurationMs(param?.timeout, 10000);
+    sendLog(`${prefix} (quiet ${quietMs}ms, timeout ${timeoutMs}ms)...`, 'info');
+    const deadline = Date.now() + timeoutMs;
+    let lastCount = -1;
+    let quietSince = Date.now();
+
+    while (Date.now() <= deadline) {
+      if (isAborted) throw new Error('Aborted');
+      const res = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => ({
+          ready: document.readyState === 'complete',
+          count: performance.getEntriesByType('resource').length
+        })
+      });
+      const snap = res?.[0]?.result || { ready: true, count: 0 };
+      if (snap.ready && snap.count === lastCount) {
+        if (Date.now() - quietSince >= quietMs) {
+          sendLog(`${prefix} ✓ network idle (${snap.count} resources)`, 'success');
+          return;
+        }
+      } else {
+        lastCount = snap.count;
+        quietSince = Date.now();
+      }
+      const ok = await interruptibleSleep(150);
+      if (!ok) throw new Error('Aborted');
+    }
+    sendLog(`${prefix}: timeout reached, continuing...`, 'warn');
+    return;
+  }
+
+  if (type === 'waitFor' || type === 'waitForVisible' || type === 'waitForHidden') {
+    const timeoutMs = parseDurationMs(param?.timeout, 10000);
+    const locators = normalizeParamLocators(param);
+    if (locators.length === 0) throw new Error(`${type} requires locators or ref.`);
+    const frameFilter = param?.frame || null;
+    sendLog(`${prefix} (timeout ${timeoutMs}ms)...`, 'info');
+    const deadline = Date.now() + timeoutMs;
+
+    while (Date.now() <= deadline) {
+      if (isAborted) throw new Error('Aborted');
+      const check = await execPageAction(tabId, 'probeElement', { locators, frame: frameFilter });
+      if (type === 'waitFor' && check.found) {
+        sendLog(`${prefix} ✓ element present`, 'success');
+        return;
+      }
+      if (type === 'waitForVisible' && check.found && check.visible) {
+        sendLog(`${prefix} ✓ element visible`, 'success');
+        return;
+      }
+      if (type === 'waitForHidden' && (!check.found || !check.visible)) {
+        sendLog(`${prefix} ✓ element hidden/removed`, 'success');
+        return;
+      }
+      const ok = await interruptibleSleep(200);
+      if (!ok) throw new Error('Aborted');
+    }
+    throw new Error(`Timed out after ${timeoutMs}ms waiting for condition (${type}).`);
+  }
+
+  const res = await execPageAction(tabId, type, param);
+  if (!res || !res.ok) {
+    throw new Error(res?.error || `Action "${type}" failed.`);
+  }
+
+  if (type === 'extractText') {
+    const key = (param && typeof param === 'object' && (param.saveAs || param.key || param.name))
+      || `extract_${index + 1}`;
+    const value = res.value ?? '';
+    // Also store into live sessionVars so subsequent steps can reference ${key}!
+    sessionVars[key] = value;
+    sendLog(`${prefix} [\${${key}}] = "${value.slice(0, 120)}${value.length > 120 ? '…' : ''}"`, 'success');
+    const extRow = {
+      row: rowNum,
+      key,
+      value,
+      step: index + 1,
+      scenario: step.scenarioName || 'default',
+      timestamp: new Date().toISOString()
+    };
+    if (Array.isArray(runExtracted)) runExtracted.push(extRow);
+    broadcast({ type: 'EXTRACTED_DATA', row: extRow });
+    return { detail: `${key}=${value.slice(0, 40)}`, healed: Boolean(res.healed) };
+  }
+
+  const frameNote = res.frameId && res.frameId !== 0 ? ` (iframe #${res.frameId})` : '';
+  if (res.healed) {
+    sendLog(`${prefix} [SELF-HEALED] ${res.healReason} → ${res.healedCss}`, 'warn');
+    broadcast({
+      type: 'SELF_HEALED',
+      stepIndex: index,
+      actionType: type,
+      originalLocator: res.originalLocator || '',
+      healedCss: res.healedCss || '',
+      reason: res.healReason || ''
+    });
+  }
+  sendLog(`${prefix} ✓ ${res.detail || 'done'}${frameNote}`, 'success');
+  return { detail: res.detail || 'done', healed: Boolean(res.healed) };
+}
+
+function normalizeParamLocators(param) {
+  if (!param) return [];
+  if (Array.isArray(param)) return param;
+  if (typeof param === 'string') return [{ CSS: param }];
+  if (Array.isArray(param.locators)) return param.locators;
+  if (param.CSS || param.ID || param.Name || param.XPath || param.Text) return [param];
+  return [];
+}
+
+async function execPageAction(tabId, actionType, param) {
+  const frameFilter = (param && typeof param === 'object' && param.frame) ? String(param.frame) : null;
+
+  let ranMainFrame = false;
+  if (!frameFilter) {
+    ranMainFrame = true;
+    const mainResults = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: injectExecuteAction,
+      args: [actionType, param ?? null, null, false]
+    });
+    const mainRes = mainResults?.[0]?.result;
+    if (actionType === 'probeElement') {
+      if (mainRes?.found) return { ...mainRes, frameId: 0 };
+    } else if (mainRes?.ok) {
+      return { ...mainRes, frameId: 0 };
+    }
+  }
+
+  try {
+    const allResults = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: injectExecuteAction,
+      args: [actionType, param ?? null, frameFilter, ranMainFrame]
+    });
+    for (const entry of allResults || []) {
+      const r = entry?.result;
+      if (!r || r.skippedFrame) continue;
+      if (actionType === 'probeElement') {
+        if (r.found) return { ...r, frameId: entry.frameId };
+      } else if (r.ok) {
+        return { ...r, frameId: entry.frameId };
+      }
+    }
+    if (actionType === 'probeElement') {
+      return { ok: true, found: false, visible: false };
+    }
+    const firstErr = (allResults || []).find((e) => e?.result && !e.result.skippedFrame)?.result;
+    return firstErr || { ok: false, error: 'Element not found in main document or any iframe.' };
+  } catch (err) {
+    return { ok: false, error: err.message || 'Cross-frame execution failed.' };
+  }
+}
+
+/**
+ * Self-contained page-side executor with unified Shadow DOM + Name/ID/CSS/XPath/Text resolution
+ * and React / Next.js / Radix UI / Headless UI compatible event dispatch.
+ */
+function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = false) {
+  if (skipTopFrame && window === window.top) {
+    return { ok: false, skippedFrame: true };
+  }
+  if (frameFilter && !String(window.location.href || '').includes(frameFilter)) {
+    return { ok: false, skippedFrame: true };
+  }
+
+  function getShadow(node) {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.dom && typeof chrome.dom.openOrClosedShadowRoot === 'function') {
+        const closed = chrome.dom.openOrClosedShadowRoot(node);
+        if (closed) return closed;
+      }
+    } catch {
+      // Ignore
+    }
+    return node.shadowRoot || null;
+  }
+
+  function queryDeep(root, selector) {
+    try {
+      const direct = root.querySelector(selector);
+      if (direct) return direct;
+    } catch {
+      return null;
+    }
+    const all = root.querySelectorAll('*');
+    for (let i = 0; i < all.length; i++) {
+      const sr = getShadow(all[i]);
+      if (sr) {
+        const found = queryDeep(sr, selector);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  function queryByTextDeep(root, targetText) {
+    const needle = String(targetText || '').trim().toLowerCase();
+    if (!needle) return null;
+    const candidates = root.querySelectorAll('button, a, label, [role="button"], [role="menuitem"], [role="tab"], input[type="submit"], span, div, h1, h2, h3, p');
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      const txt = (el.innerText || el.textContent || el.getAttribute?.('aria-label') || '').trim().toLowerCase();
+      if (txt === needle || (txt.includes(needle) && el.children.length === 0)) {
+        return el;
+      }
+    }
+    const all = root.querySelectorAll('*');
+    for (let i = 0; i < all.length; i++) {
+      const sr = getShadow(all[i]);
+      if (sr) {
+        const found = queryByTextDeep(sr, targetText);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  function cssEscapeAttr(val) {
+    return String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+
+  function findElementDeep(locators) {
+    if (!Array.isArray(locators)) return null;
+    for (const loc of locators) {
+      if (!loc || typeof loc !== 'object') continue;
+      let el = null;
+
+      if (loc.Name) {
+        el = queryDeep(document, `[name="${cssEscapeAttr(loc.Name)}"]`);
+      } else if (loc.ID) {
+        const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(loc.ID)) : String(loc.ID);
+        el = document.getElementById(String(loc.ID)) || queryDeep(document, `#${escaped}`);
+      } else if (loc.CSS) {
+        el = queryDeep(document, String(loc.CSS));
+      } else if (loc.XPath) {
+        try {
+          const r = document.evaluate(String(loc.XPath), document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
+          el = r.singleNodeValue;
+        } catch {
+          el = null;
+        }
+      } else if (loc.Text) {
+        el = queryByTextDeep(document, loc.Text);
+      }
+
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function isElementVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 || rect.height > 0;
+  }
+
+  function extractLocators(p) {
+    if (!p) return [];
+    if (Array.isArray(p)) return p;
+    if (typeof p === 'string') return [{ CSS: p }];
+    if (Array.isArray(p.locators)) return p.locators;
+    if (p.CSS || p.ID || p.Name || p.XPath || p.Text) return [p];
+    return [];
+  }
+
+  function setNativeValue(el, value) {
+    const tag = el.tagName;
+    let proto = null;
+    if (tag === 'INPUT') proto = HTMLInputElement.prototype;
+    else if (tag === 'TEXTAREA') proto = HTMLTextAreaElement.prototype;
+    else if (tag === 'SELECT') proto = HTMLSelectElement.prototype;
+
+    const desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;
+    if (desc && typeof desc.set === 'function') {
+      desc.set.call(el, value);
+    } else {
+      el.value = value;
+    }
+  }
+
+  function computeKeyMeta(key) {
+    const map = {
+      Escape: { code: 'Escape', keyCode: 27 },
+      Enter: { code: 'Enter', keyCode: 13 },
+      Tab: { code: 'Tab', keyCode: 9 },
+      Backspace: { code: 'Backspace', keyCode: 8 },
+      Delete: { code: 'Delete', keyCode: 46 },
+      ' ': { code: 'Space', keyCode: 32 },
+      Space: { code: 'Space', keyCode: 32 },
+      ArrowUp: { code: 'ArrowUp', keyCode: 38 },
+      ArrowDown: { code: 'ArrowDown', keyCode: 40 },
+      ArrowLeft: { code: 'ArrowLeft', keyCode: 37 },
+      ArrowRight: { code: 'ArrowRight', keyCode: 39 }
+    };
+    if (map[key]) return map[key];
+    if (typeof key === 'string' && key.length === 1) {
+      const upper = key.toUpperCase();
+      if (upper >= 'A' && upper <= 'Z') return { code: `Key${upper}`, keyCode: upper.charCodeAt(0) };
+      if (upper >= '0' && upper <= '9') return { code: `Digit${upper}`, keyCode: upper.charCodeAt(0) };
+    }
+    return { code: String(key || ''), keyCode: 0 };
+  }
+
+  const locs = extractLocators(param);
+
+  if (actionType === 'probeElement') {
+    const el = findElementDeep(locs);
+    return { ok: true, found: Boolean(el), visible: el ? isElementVisible(el) : false };
+  }
+
+  if (actionType === 'highlight') {
+    const el = findElementDeep(locs);
+    if (!el) return { ok: false, error: 'Element not found for given locators.' };
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    const prevOutline = el.style.outline;
+    const prevOffset = el.style.outlineOffset;
+    const prevTransition = el.style.transition;
+    el.style.transition = 'outline 0.15s ease';
+    el.style.outline = '3px solid #34d399';
+    el.style.outlineOffset = '3px';
+    setTimeout(() => {
+      el.style.outline = prevOutline;
+      el.style.outlineOffset = prevOffset;
+      el.style.transition = prevTransition;
+    }, 1600);
+    const label = (el.innerText || el.value || el.getAttribute?.('aria-label') || '').trim().slice(0, 60);
+    return { ok: true, detail: `<${el.tagName.toLowerCase()}> ${label ? `"${label}"` : ''}`.trim() };
+  }
+
+  if (actionType === 'pressKey') {
+    const key = typeof param === 'string' ? param : (param?.key || 'Enter');
+    const keyLocs = (param && typeof param === 'object') ? extractLocators(param) : [];
+    const target = keyLocs.length > 0 ? findElementDeep(keyLocs) : (document.activeElement || document.body);
+    if (!target) return { ok: false, error: 'Target element for pressKey not found.' };
+    if (typeof target.focus === 'function' && keyLocs.length > 0) target.focus();
+    const meta = computeKeyMeta(key);
+    const init = {
+      key: key === 'Space' ? ' ' : key,
+      code: meta.code,
+      keyCode: meta.keyCode,
+      which: meta.keyCode,
+      bubbles: true,
+      cancelable: true,
+      composed: true
+    };
+    target.dispatchEvent(new KeyboardEvent('keydown', init));
+    if (key.length === 1 || key === 'Enter') {
+      target.dispatchEvent(new KeyboardEvent('keypress', init));
+    }
+    target.dispatchEvent(new KeyboardEvent('keyup', init));
+    return { ok: true, detail: `key "${key}"` };
+  }
+
+  if (actionType === 'scrollTo') {
+    if (param && typeof param === 'object' && (typeof param.y === 'number' || typeof param.top === 'number')) {
+      const y = typeof param.y === 'number' ? param.y : param.top;
+      window.scrollTo({ top: y, behavior: 'instant' });
+      return { ok: true, detail: `y=${y}px` };
+    }
+    if (typeof param === 'number') {
+      window.scrollTo({ top: param, behavior: 'instant' });
+      return { ok: true, detail: `y=${param}px` };
+    }
+    const el = findElementDeep(locs);
+    if (!el) return { ok: false, error: 'Element for scrollTo not found.' };
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    return { ok: true, detail: `<${el.tagName.toLowerCase()}>` };
+  }
+
+
+  // --- v3.0.0: Self-Healing Semantic Locator Fallback ---
+  function extractSemanticHints(locators, p) {
+    const hints = [];
+    if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
+    for (const loc of locators || []) {
+      if (!loc || typeof loc !== 'object') continue;
+      if (loc.Name) hints.push(String(loc.Name));
+      if (loc.ID) hints.push(String(loc.ID).replace(/[-_]+/g, ' '));
+      if (loc.Text) hints.push(String(loc.Text));
+      if (loc.CSS) {
+        const s = String(loc.CSS);
+        const attrMatches = s.matchAll(/(?:aria-label|name|placeholder|data-testid|title)=["']([^"']+)["']/gi);
+        for (const m of attrMatches) hints.push(m[1]);
+        const idMatch = s.match(/#([A-Za-z0-9_-]+)/);
+        if (idMatch) hints.push(idMatch[1].replace(/[-_]+/g, ' '));
+      }
+    }
+    return [...new Set(hints.map((h) => h.trim().toLowerCase()).filter((h) => h.length >= 2))];
+  }
+
+  const HEAL_UNSTABLE_ID = /^(?::r[0-9a-z]+:|radix-[^ ]+|headlessui-[^ ]+|mui-[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9]{5,})$/i;
+  function isStableHealId(id) {
+    return Boolean(id && id.length <= 64 && !HEAL_UNSTABLE_ID.test(id));
+  }
+  function cssEscapeId(id) {
+    return typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(id)) : String(id).replace(/([#.;?+*~':"!^$[\]()=>|/])/g, '\\$1');
+  }
+
+  function buildHealedCss(el) {
+    if (!el) return '';
+    const tag = el.tagName.toLowerCase();
+    const testId = el.getAttribute?.('data-testid');
+    if (testId) return `[data-testid="${cssEscapeAttr(testId)}"]`;
+    const name = el.getAttribute?.('name');
+    if (name) return `${tag}[name="${cssEscapeAttr(name)}"]`;
+    const aria = el.getAttribute?.('aria-label');
+    if (aria) return `${tag}[aria-label="${cssEscapeAttr(aria)}"]`;
+    if (isStableHealId(el.id)) return `#${cssEscapeId(el.id)}`;
+    const typeAttr = el.getAttribute?.('type');
+    if ((tag === 'button' || tag === 'input') && typeAttr) {
+      const candidate = `${tag}[type="${cssEscapeAttr(typeAttr)}"]`;
+      try { if (document.querySelectorAll(candidate).length === 1) return candidate; } catch {}
+    }
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 4) {
+      let seg = cur.tagName.toLowerCase();
+      if (isStableHealId(cur.id)) { parts.unshift(`#${cssEscapeId(cur.id)}`); break; }
+      const parent = cur.parentElement;
+      if (parent) {
+        const same = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+        if (same.length > 1) seg += `:nth-of-type(${same.indexOf(cur) + 1})`;
+      }
+      parts.unshift(seg);
+      cur = parent;
+      depth++;
+    }
+    return parts.join(' > ') || tag;
+  }
+
+  function collectCandidatesDeep(root, acc) {
+    const nodes = root.querySelectorAll('button, a, input, select, textarea, [role="button"], [role="link"], [role="menuitem"], [role="tab"], [aria-label]');
+    for (let i = 0; i < nodes.length; i++) acc.push(nodes[i]);
+    const all = root.querySelectorAll('*');
+    for (let i = 0; i < all.length; i++) {
+      const sr = getShadow(all[i]);
+      if (sr) collectCandidatesDeep(sr, acc);
+    }
+  }
+
+  function selfHealElement(locators, p) {
+    if (p && typeof p === 'object' && p.selfHeal === false) return null;
+    const hints = extractSemanticHints(locators, p);
+    if (hints.length === 0) return null;
+    const candidates = [];
+    collectCandidatesDeep(document, candidates);
+    let bestEl = null;
+    let bestScore = 0;
+    let bestReason = '';
+
+    for (const el of candidates) {
+      const fields = [
+        { k: 'aria-label', v: (el.getAttribute?.('aria-label') || '').toLowerCase(), w: 60 },
+        { k: 'name', v: (el.getAttribute?.('name') || '').toLowerCase(), w: 55 },
+        { k: 'data-testid', v: (el.getAttribute?.('data-testid') || '').toLowerCase(), w: 55 },
+        { k: 'placeholder', v: (el.getAttribute?.('placeholder') || '').toLowerCase(), w: 50 },
+        { k: 'text', v: (el.innerText || el.textContent || '').trim().toLowerCase(), w: 45 },
+        { k: 'id', v: (el.id || '').toLowerCase().replace(/[-_]+/g, ' '), w: 40 }
+      ];
+      for (const hint of hints) {
+        for (const f of fields) {
+          if (!f.v) continue;
+          let score = 0;
+          if (f.v === hint) score = f.w + 25;
+          else if (f.v.includes(hint) || hint.includes(f.v)) score = f.w;
+          if (score > bestScore) {
+            bestScore = score;
+            bestEl = el;
+            bestReason = `matched ${f.k}="${f.v.slice(0, 40)}"`;
+          }
+        }
+      }
+    }
+    if (!bestEl || bestScore < 40) return null;
+    const orig = locators?.[0]?.CSS || locators?.[0]?.Name || locators?.[0]?.ID || locators?.[0]?.XPath || '';
+    return { el: bestEl, healedCss: buildHealedCss(bestEl), originalLocator: String(orig), healReason: bestReason };
+  }
+
+  let el = findElementDeep(locs);
+  let healMeta = null;
+  if (!el && actionType !== 'assertVisible' && actionType !== 'probeElement') {
+    const healed = selfHealElement(locs, param);
+    if (healed) {
+      el = healed.el;
+      healMeta = { healed: true, healedCss: healed.healedCss, originalLocator: healed.originalLocator, healReason: healed.healReason };
+    }
+  }
+  if (!el) {
+    return { ok: false, error: `Element not found (${JSON.stringify(locs).slice(0, 140)}).` };
+  }
+  const withHeal = (res) => (healMeta ? { ...res, ...healMeta } : res);
+
+  if (actionType === 'click') {
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const common = { bubbles: true, cancelable: true, composed: true, view: window, clientX: cx, clientY: cy, button: 0 };
+    if (typeof PointerEvent === 'function') {
+      el.dispatchEvent(new PointerEvent('pointerover', { ...common, pointerId: 1, pointerType: 'mouse' }));
+      el.dispatchEvent(new PointerEvent('pointerenter', { ...common, bubbles: false, pointerId: 1, pointerType: 'mouse' }));
+    }
+    el.dispatchEvent(new MouseEvent('mouseover', common));
+    if (typeof PointerEvent === 'function') {
+      el.dispatchEvent(new PointerEvent('pointerdown', { ...common, buttons: 1, pointerId: 1, pointerType: 'mouse' }));
+    }
+    el.dispatchEvent(new MouseEvent('mousedown', { ...common, buttons: 1 }));
+    if (typeof el.focus === 'function') el.focus();
+    if (typeof PointerEvent === 'function') {
+      el.dispatchEvent(new PointerEvent('pointerup', { ...common, pointerId: 1, pointerType: 'mouse' }));
+    }
+    el.dispatchEvent(new MouseEvent('mouseup', common));
+    el.click();
+    return withHeal({ ok: true, detail: `<${el.tagName.toLowerCase()}>` });
+  }
+
+  if (actionType === 'type') {
+    const text = String(param?.text ?? param?.value ?? '');
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    if (typeof el.focus === 'function') el.focus();
+    if (el.isContentEditable) {
+      el.textContent = text;
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: text, inputType: 'insertText' }));
+    } else {
+      setNativeValue(el, text);
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: text, inputType: 'insertText' }));
+      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    }
+    return withHeal({ ok: true, detail: `typed ${text.length} chars` });
+  }
+
+  if (actionType === 'clear') {
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    if (typeof el.focus === 'function') el.focus();
+    if (el.isContentEditable) el.textContent = '';
+    else setNativeValue(el, '');
+    el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    return withHeal({ ok: true, detail: 'cleared' });
+  }
+
+  if (actionType === 'select') {
+    const targetVal = String(param?.value ?? param?.option ?? param?.text ?? '');
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    if (el.tagName === 'SELECT') {
+      let chosen = targetVal;
+      const opts = Array.from(el.options || []);
+      const byVal = opts.find((o) => o.value === targetVal);
+      if (!byVal) {
+        const byText = opts.find((o) => o.textContent.trim().toLowerCase() === targetVal.trim().toLowerCase());
+        if (byText) chosen = byText.value;
+      }
+      setNativeValue(el, chosen);
+      el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      return withHeal({ ok: true, detail: `selected "${chosen}"` });
+    }
+    return { ok: false, error: `Target <${el.tagName.toLowerCase()}> is not a <select> element.` };
+  }
+
+  if (actionType === 'check' || actionType === 'uncheck') {
+    const wantChecked = actionType === 'check';
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) {
+      if (Boolean(el.checked) !== wantChecked) el.click();
+      return withHeal({ ok: true, detail: wantChecked ? 'checked' : 'unchecked' });
+    }
+    const role = el.getAttribute?.('role');
+    if (role === 'checkbox' || role === 'switch') {
+      const current = el.getAttribute('aria-checked') === 'true';
+      if (current !== wantChecked) el.click();
+      return withHeal({ ok: true, detail: `${role} ${wantChecked ? 'on' : 'off'}` });
+    }
+    el.click();
+    return withHeal({ ok: true, detail: actionType });
+  }
+
+  if (actionType === 'hover') {
+    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    const common = { bubbles: true, cancelable: true, composed: true, view: window };
+    if (typeof PointerEvent === 'function') {
+      el.dispatchEvent(new PointerEvent('pointerover', { ...common, pointerId: 1, pointerType: 'mouse' }));
+      el.dispatchEvent(new PointerEvent('pointerenter', { ...common, bubbles: false, pointerId: 1, pointerType: 'mouse' }));
+    }
+    el.dispatchEvent(new MouseEvent('mouseover', common));
+    el.dispatchEvent(new MouseEvent('mouseenter', { ...common, bubbles: false }));
+    return withHeal({ ok: true, detail: `hovered <${el.tagName.toLowerCase()}>` });
+  }
+
+  if (actionType === 'assertVisible') {
+    if (!isElementVisible(el)) {
+      return { ok: false, error: `Element <${el.tagName.toLowerCase()}> exists but is not visible.` };
+    }
+    return { ok: true, detail: 'visible' };
+  }
+
+  if (actionType === 'assertText') {
+    const expected = String(param?.expected ?? param?.text ?? '');
+    const actual = (el.innerText ?? el.value ?? el.textContent ?? '').trim();
+    const exact = Boolean(param?.exact);
+    const matched = exact ? actual === expected : actual.includes(expected);
+    if (!matched) {
+      return { ok: false, error: `Expected text "${expected}", got "${actual.slice(0, 120)}".` };
+    }
+    return withHeal({ ok: true, detail: `matched "${expected}"` });
+  }
+
+  if (actionType === 'extractText') {
+    const val = (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
+      ? String(el.value ?? '')
+      : (el.innerText ?? el.textContent ?? '').trim();
+    return withHeal({ ok: true, value: val });
+  }
+
+  return { ok: false, error: `Unsupported action type: "${actionType}".` };
+}
+
+// --- Hardened Smart Recorder (All Frames) ---
+async function startRecording(tabId) {
+  const tab = await resolveTargetTab(tabId);
+  assertScriptableUrl(tab.url);
+  isRecording = true;
+  recordingTabId = tab.id;
+
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id, allFrames: true },
+    func: injectSmartRecorder
+  });
+
+  sendLog(`Recorder attached (all frames) to ${tab.url}`, 'info');
+  return { status: 'recording', startUrl: tab.url || '' };
 }
 
 async function stopRecording() {
+  isRecording = false;
+  if (recordingTabId) {
     try {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab && tab.id) {
-            await chrome.scripting.executeScript({
-                target: { tabId: tab.id },
-                func: () => { if (window.__yamlAutomatorStopRecorder) window.__yamlAutomatorStopRecorder(); }
-            });
+      await chrome.scripting.executeScript({
+        target: { tabId: recordingTabId, allFrames: true },
+        func: () => {
+          if (window.__replayRecorderCleanup) {
+            window.__replayRecorderCleanup();
+            delete window.__replayRecorderCleanup;
+          }
         }
-        sendLog('Recording stopped.', 'info');
-    } catch (err) { sendLog(`Recorder cleanup note: ${err.message}`, 'info'); }
+      });
+    } catch {
+      // Tab may have closed
+    }
+  }
+  recordingTabId = null;
+  sendLog('Recorder detached.', 'info');
 }
 
-async function runAutomation(actions, loopEnabled, stepDelay) {
-    isRunning = true;
+function injectSmartRecorder() {
+  if (window.__replayRecorderCleanup) {
+    window.__replayRecorderCleanup();
+  }
+
+  const UNSTABLE_ID = /^(?::r[0-9a-z]+:|radix-[^ ]+|headlessui-[^ ]+|mui-[0-9]+|ember[0-9]+|ng-[0-9]+|react-[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9]{5,}|[a-z0-9_-]*[0-9a-f]{10,})$/i;
+  const isStableId = (id) => Boolean(id && id.length <= 64 && !UNSTABLE_ID.test(id));
+  const cssEscape = (val) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(val) : String(val).replace(/([#.;?+*~':"!^$[\]()=>|/])/g, '\\$1'));
+
+  function buildCss(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const testId = el.getAttribute('data-testid') || el.getAttribute('data-test') || el.getAttribute('data-cy');
+    if (testId) return `[data-testid="${testId.replace(/"/g, '\\"')}"]`;
+    if (isStableId(el.id)) return `#${cssEscape(el.id)}`;
+    const name = el.getAttribute('name');
+    if (name) return `${el.tagName.toLowerCase()}[name="${name.replace(/"/g, '\\"')}"]`;
+    const aria = el.getAttribute('aria-label');
+    if (aria && aria.length <= 60) return `${el.tagName.toLowerCase()}[aria-label="${aria.replace(/"/g, '\\"')}"]`;
+
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 5) {
+      let sel = cur.tagName.toLowerCase();
+      if (isStableId(cur.id)) {
+        parts.unshift(`#${cssEscape(cur.id)}`);
+        break;
+      }
+      const parent = cur.parentElement;
+      if (parent) {
+        const sameTag = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+        if (sameTag.length > 1) sel += `:nth-of-type(${sameTag.indexOf(cur) + 1})`;
+      }
+      parts.unshift(sel);
+      cur = parent;
+      depth++;
+    }
+    return parts.join(' > ');
+  }
+
+  function buildXPath(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (isStableId(el.id)) return `//*[@id="${el.id}"]`;
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && depth < 6) {
+      const tag = cur.tagName.toLowerCase();
+      const parent = cur.parentElement;
+      if (!parent) {
+        parts.unshift(tag);
+        break;
+      }
+      const siblings = Array.from(parent.children).filter((c) => c.tagName === cur.tagName);
+      const idx = siblings.length > 1 ? `[${siblings.indexOf(cur) + 1}]` : '';
+      parts.unshift(`${tag}${idx}`);
+      cur = parent;
+      depth++;
+    }
+    return '//' + parts.join('/');
+  }
+
+  function emit(event) {
     try {
-        let keepLooping = true, loopCount = 0;
-        while (keepLooping && !isAborted) {
-            loopCount++;
-            sendLog(loopEnabled ? `--- Starting Cycle ${loopCount} ---` : `--- Starting Automation (${actions.length} steps) ---`, 'info');
-            const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-            if (!tab) { chrome.runtime.sendMessage({ type: 'ERROR', msg: 'No active tab found.' }).catch(() => {}); return; }
-            const currentTabId = tab.id;
-            let cycleSuccess = true;
+      chrome.runtime.sendMessage({ type: 'RECORDED_EVENT', event }).catch(() => {});
+    } catch {
+      // Ignore
+    }
+  }
 
-            for (let i = 0; i < actions.length; i++) {
-                if (isAborted) { sendLog('Automation stopped by user.', 'error'); keepLooping = false; break; }
-                const action = actions[i];
-                sendProgress(i + 1, actions.length, loopCount);
-                sendLog(`[${i + 1}/${actions.length}] Executing [${action.type}]...`);
-                try {
-                    if (action.type === 'resizeWindow') {
-                        const [width, height] = String(action.param).split(',').map(n => parseInt(n, 10));
-                        const win = await chrome.windows.getCurrent();
-                        await chrome.windows.update(win.id, { width, height });
-                        sendLog(`Window resized to ${width}x${height}`);
-                    } else if (action.type === 'go') {
-                        if (loopEnabled && loopCount > 1) { sendLog(`Skipping navigation on cycle ${loopCount}.`); }
-                        else { await chrome.tabs.update(currentTabId, { url: action.param }); sendLog(`Navigated to ${action.param}`); await waitTabLoaded(currentTabId); sendLog('Page loaded.'); }
-                    } else if (action.type === 'pauseFor' || action.type === 'sleep') {
-                        const raw = String(action.param || action.value || '1s');
-                        const ms = raw.endsWith('ms') ? parseInt(raw, 10) : parseFloat(raw.replace('s', '')) * 1000;
-                        await new Promise(r => setTimeout(r, ms));
-                        sendLog(`Paused for ${ms}ms.`);
-                    } else if (action.type === 'waitFor') {
-                        const timeoutStr = String(action.value || action.param || '10s');
-                        const timeoutMs = timeoutStr.endsWith('ms') ? parseInt(timeoutStr, 10) : parseFloat(timeoutStr.replace('s', '')) * 1000;
-                        await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectWaitFor, args: [action.locators, timeoutMs] });
-                        sendLog('Element appeared.');
-                    } else if (action.type === 'click') {
-                        await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectClick, args: [action.locators] });
-                        sendLog('Click successful.');
-                    } else if (action.type === 'type' || action.type === 'keys') {
-                        await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectType, args: [action.locators, String(action.param ?? '')] });
-                        sendLog(`Typed "${String(action.param ?? '').slice(0, 40)}".`);
-                    } else if (action.type === 'selectByValue' || action.type === 'selectByLabel') {
-                        await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectSelect, args: [action.locators, String(action.param ?? ''), action.type === 'selectByLabel'] });
-                        sendLog(`Selected "${action.param}".`);
-                    } else if (action.type === 'hover') {
-                        await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectHover, args: [action.locators] });
-                        sendLog('Hover dispatched.');
-                    } else if (action.type === 'scrollTo') {
-                        await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectScrollTo, args: [action.locators || null, action.param || null] });
-                        sendLog('Scrolled.');
-                    } else if (action.type === 'pressKey') {
-                        await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectPressKey, args: [action.locators || null, String(action.param || 'Enter')] });
-                        sendLog(`Pressed key "${action.param || 'Enter'}".`);
-                    } else if (action.type === 'assertText') {
-                        const res = await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectAssertText, args: [action.locators, String(action.param ?? '')] });
-                        sendLog(`Assertion passed: "${res?.[0]?.result?.slice(0, 60)}"`, 'success');
-                    } else if (action.type === 'assertTitle') {
-                        const updatedTab = await chrome.tabs.get(currentTabId);
-                        const expected = String(action.param ?? '');
-                        if (!updatedTab.title || !updatedTab.title.includes(expected)) throw new Error(`Title "${updatedTab.title}" does not include "${expected}"`);
-                        sendLog(`Title assertion passed: "${updatedTab.title}"`, 'success');
-                    } else if (action.type === 'assertVisible') {
-                        await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectAssertVisible, args: [action.locators] });
-                        sendLog('Visibility assertion passed.', 'success');
-                    } else if (action.type === 'extractText') {
-                        const res = await chrome.scripting.executeScript({ target: { tabId: currentTabId }, func: injectExtractText, args: [action.locators] });
-                        const text = res?.[0]?.result ?? '';
-                        const key = action.param || `step_${i + 1}`;
-                        sendExtracted(key, text);
-                        sendLog(`Extracted [${key}]: "${text.slice(0, 80)}"`, 'success');
-                    } else if (action.type === 'screenshot') {
-                        const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'png' });
-                        const fname = (action.param ? `${action.param}` : `screenshot-${Date.now()}`).replace(/\.png$/i, '') + '.png';
-                        await chrome.downloads.download({ url: dataUrl, filename: fname, saveAs: false });
-                        sendLog(`Screenshot saved: ${fname}`, 'success');
-                    } else {
-                        sendLog(`Skipping unsupported action: ${action.type}`, 'info');
-                    }
-                    if (stepDelay > 0 && !isAborted) await new Promise(r => setTimeout(r, stepDelay));
-                } catch (err) {
-                    if (loopEnabled) { sendLog(`Cycle ${loopCount} stopped: ${err.message}. Assuming all items done!`, 'success'); keepLooping = false; cycleSuccess = false; break; }
-                    sendLog(`Step [${action.type}] failed: ${err.message}`, 'error');
-                    chrome.runtime.sendMessage({ type: 'ERROR', msg: `Step failed: ${err.message}` }).catch(() => {});
-                    return;
-                }
-            }
-            if (!loopEnabled || !cycleSuccess || isAborted) keepLooping = false;
-            else await new Promise(r => setTimeout(r, 800));
-        }
-        chrome.runtime.sendMessage({ type: 'FINISHED' }).catch(() => {});
-    } catch (err) {
-        chrome.runtime.sendMessage({ type: 'ERROR', msg: err.message }).catch(() => {});
-    } finally { isRunning = false; }
-}
-
-function waitTabLoaded(tabId) {
-    return new Promise((resolve) => {
-        const listener = (updatedTabId, info) => {
-            if (updatedTabId === tabId && info.status === 'complete') { chrome.tabs.onUpdated.removeListener(listener); resolve(); }
-        };
-        chrome.tabs.onUpdated.addListener(listener);
-        setTimeout(() => { chrome.tabs.onUpdated.removeListener(listener); resolve(); }, 15000);
+  function onClick(e) {
+    const rawTarget = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+    if (!rawTarget || rawTarget.nodeType !== 1) return;
+    const interactive = rawTarget.closest?.('button, a, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary, label') || rawTarget;
+    const tag = interactive.tagName;
+    if (tag === 'SELECT' || tag === 'TEXTAREA') return;
+    if (tag === 'INPUT') {
+      const t = (interactive.type || 'text').toLowerCase();
+      if (t === 'checkbox' || t === 'radio') {
+        emit({
+          type: interactive.checked ? 'check' : 'uncheck',
+          name: interactive.getAttribute('name') || '',
+          css: buildCss(interactive),
+          xpath: buildXPath(interactive)
+        });
+      }
+      return;
+    }
+    emit({
+      type: 'click',
+      name: interactive.getAttribute('name') || '',
+      css: buildCss(interactive),
+      xpath: buildXPath(interactive)
     });
-}
+  }
 
-async function injectWaitFor(locators, timeout) {
-    function deepFind(locs) {
-        function searchRoot(root, loc) {
-            try {
-                if (loc.CSS) { const el = root.querySelector(loc.CSS); if (el) return el; }
-                if (loc.ID && root.getElementById) { const el = root.getElementById(loc.ID); if (el) return el; }
-                if (loc.XPath && root === document) { const el = document.evaluate(loc.XPath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (el) return el; }
-                for (const node of root.querySelectorAll('*')) { if (node.shadowRoot) { const found = searchRoot(node.shadowRoot, loc); if (found) return found; } }
-            } catch (e) {}
-            return null;
-        }
-        for (const loc of locs || []) { const el = searchRoot(document, loc); if (el) return el; }
-        return null;
+  function onChange(e) {
+    const el = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+    if (!el || el.nodeType !== 1) return;
+    const tag = el.tagName;
+    if (tag === 'SELECT') {
+      emit({ type: 'select', name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value });
+      return;
     }
-    return new Promise((resolve, reject) => {
-        let elapsed = 0; const interval = 200;
-        const check = setInterval(() => {
-            const el = deepFind(locators);
-            if (el) { clearInterval(check); const orig = el.style.outline; el.style.outline = '2px solid #f59e0b'; setTimeout(() => { el.style.outline = orig; }, 800); resolve(true); }
-            else { elapsed += interval; if (elapsed >= timeout) { clearInterval(check); reject(new Error('Element not found within timeout')); } }
-        }, interval);
+    if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      const inputType = (el.type || 'text').toLowerCase();
+      if (inputType === 'checkbox' || inputType === 'radio' || inputType === 'submit' || inputType === 'button') return;
+      emit({ type: 'type', inputType, name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value });
+    }
+  }
+
+  function onKeyDown(e) {
+    if (e.key === 'Escape' || (e.key === 'Enter' && e.target?.tagName === 'INPUT')) {
+      emit({ type: 'pressKey', key: e.key });
+    }
+  }
+
+  document.addEventListener('click', onClick, true);
+  document.addEventListener('change', onChange, true);
+  document.addEventListener('keydown', onKeyDown, true);
+
+  if (window === window.top) {
+    const badge = document.createElement('div');
+    badge.id = '__replay-rec-badge';
+    badge.textContent = '● Re:Play Recording';
+    Object.assign(badge.style, {
+      position: 'fixed',
+      top: '10px',
+      right: '10px',
+      zIndex: '2147483647',
+      background: '#111723',
+      color: '#f87171',
+      border: '1px solid rgba(248, 113, 113, 0.45)',
+      borderRadius: '999px',
+      padding: '5px 12px',
+      fontFamily: 'Inter, system-ui, sans-serif',
+      fontSize: '12px',
+      fontWeight: '600',
+      boxShadow: '0 6px 20px rgba(0,0,0,0.35)',
+      pointerEvents: 'none'
     });
-}
+    document.documentElement.appendChild(badge);
+  }
 
-function injectClick(locators) {
-    function searchRoot(root, loc) {
-        try {
-            if (loc.CSS) { const el = root.querySelector(loc.CSS); if (el) return el; }
-            if (loc.ID && root.getElementById) { const el = root.getElementById(loc.ID); if (el) return el; }
-            if (loc.XPath && root === document) { const el = document.evaluate(loc.XPath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (el) return el; }
-            for (const node of root.querySelectorAll('*')) { if (node.shadowRoot) { const found = searchRoot(node.shadowRoot, loc); if (found) return found; } }
-        } catch (e) {}
-        return null;
-    }
-    let el = null; for (const loc of locators || []) { el = searchRoot(document, loc); if (el) break; }
-    if (!el) throw new Error('Element not found for click');
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    const orig = el.style.outline; el.style.outline = '2px solid #10b981'; setTimeout(() => { el.style.outline = orig; }, 800);
-    el.click(); return true;
-}
-
-function injectType(locators, text) {
-    function searchRoot(root, loc) {
-        try {
-            if (loc.CSS) { const el = root.querySelector(loc.CSS); if (el) return el; }
-            if (loc.ID && root.getElementById) { const el = root.getElementById(loc.ID); if (el) return el; }
-            if (loc.XPath && root === document) { const el = document.evaluate(loc.XPath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; if (el) return el; }
-            for (const node of root.querySelectorAll('*')) { if (node.shadowRoot) { const found = searchRoot(node.shadowRoot, loc); if (found) return found; } }
-        } catch (e) {}
-        return null;
-    }
-    let el = null; for (const loc of locators || []) { el = searchRoot(document, loc); if (el) break; }
-    if (!el) throw new Error('Element not found for type');
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    const orig = el.style.outline; el.style.outline = '2px solid #3b82f6'; setTimeout(() => { el.style.outline = orig; }, 800);
-    el.focus();
-    const proto = el instanceof HTMLTextAreaElement ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
-    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-    if (setter && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) setter.call(el, text);
-    else if (el.isContentEditable) el.innerText = text;
-    else el.value = text;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
-}
-
-function injectSelect(locators, targetVal, byLabel) {
-    let el = null;
-    for (const loc of locators || []) {
-        try {
-            if (loc.CSS) el = document.querySelector(loc.CSS);
-            else if (loc.ID) el = document.getElementById(loc.ID);
-            else if (loc.XPath) el = document.evaluate(loc.XPath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-            if (el) break;
-        } catch (e) {}
-    }
-    if (!el || el.tagName !== 'SELECT') throw new Error('Select element not found');
-    if (byLabel) {
-        const opt = Array.from(el.options).find(o => o.text.trim() === targetVal);
-        if (!opt) throw new Error(`Option label "${targetVal}" not found`);
-        el.value = opt.value;
-    } else el.value = targetVal;
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
-}
-
-function injectHover(locators) {
-    let el = null;
-    for (const loc of locators || []) {
-        try {
-            if (loc.CSS) el = document.querySelector(loc.CSS);
-            else if (loc.ID) el = document.getElementById(loc.ID);
-            else if (loc.XPath) el = document.evaluate(loc.XPath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-            if (el) break;
-        } catch (e) {}
-    }
-    if (!el) throw new Error('Element not found for hover');
-    el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
-    return true;
-}
-
-function injectScrollTo(locators, param) {
-    if (locators && locators.length > 0) {
-        for (const loc of locators) {
-            const el = loc.CSS ? document.querySelector(loc.CSS) : (loc.ID ? document.getElementById(loc.ID) : null);
-            if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); return true; }
-        }
-    }
-    if (param === 'bottom') window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-    else if (param === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
-    else window.scrollBy({ top: parseInt(param, 10) || 400, behavior: 'smooth' });
-    return true;
-}
-
-function injectPressKey(locators, key) {
-    let target = document.activeElement || document.body;
-    if (locators && locators.length > 0) {
-        for (const loc of locators) {
-            const el = loc.CSS ? document.querySelector(loc.CSS) : (loc.ID ? document.getElementById(loc.ID) : null);
-            if (el) { target = el; target.focus(); break; }
-        }
-    }
-    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
-    target.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }));
-    if (key === 'Enter' && target.form) target.form.requestSubmit ? target.form.requestSubmit() : target.form.submit();
-    return true;
-}
-
-function injectAssertText(locators, expected) {
-    let el = null;
-    for (const loc of locators || []) {
-        if (loc.CSS) el = document.querySelector(loc.CSS);
-        else if (loc.ID) el = document.getElementById(loc.ID);
-        else if (loc.XPath) el = document.evaluate(loc.XPath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-        if (el) break;
-    }
-    if (!el) throw new Error('Element not found for assertText');
-    const actual = (el.innerText || el.textContent || '').trim();
-    if (!actual.includes(expected)) throw new Error(`Expected text "${expected}" not found in "${actual.slice(0, 80)}"`);
-    return actual;
-}
-
-function injectAssertVisible(locators) {
-    let el = null;
-    for (const loc of locators || []) {
-        if (loc.CSS) el = document.querySelector(loc.CSS);
-        else if (loc.ID) el = document.getElementById(loc.ID);
-        else if (loc.XPath) el = document.evaluate(loc.XPath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-        if (el) break;
-    }
-    if (!el) throw new Error('Element not found for assertVisible');
-    const rect = el.getBoundingClientRect(), style = window.getComputedStyle(el);
-    if (rect.width === 0 || rect.height === 0 || style.visibility === 'hidden' || style.display === 'none') throw new Error('Element exists but is not visible');
-    return true;
-}
-
-function injectExtractText(locators) {
-    let el = null;
-    for (const loc of locators || []) {
-        if (loc.CSS) el = document.querySelector(loc.CSS);
-        else if (loc.ID) el = document.getElementById(loc.ID);
-        else if (loc.XPath) el = document.evaluate(loc.XPath, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
-        if (el) break;
-    }
-    if (!el) throw new Error('Element not found for extractText');
-    return (el.innerText || el.value || el.textContent || '').trim();
-}
-
-function injectRecorder() {
-    if (window.__yamlAutomatorRecording) return;
-    window.__yamlAutomatorRecording = true;
-    function getCss(el) {
-        if (el.id) return `#${CSS.escape(el.id)}`;
-        if (el.name) return `${el.tagName.toLowerCase()}[name="${CSS.escape(el.name)}"]`;
-        const path = []; let cur = el;
-        while (cur && cur.nodeType === Node.ELEMENT_NODE && path.length < 4) {
-            let sel = cur.nodeName.toLowerCase();
-            if (cur.id) { path.unshift(`#${CSS.escape(cur.id)}`); break; }
-            let sib = cur, nth = 1;
-            while ((sib = sib.previousElementSibling)) { if (sib.nodeName.toLowerCase() === sel) nth++; }
-            if (nth > 1) sel += `:nth-of-type(${nth})`;
-            path.unshift(sel); cur = cur.parentNode;
-        }
-        return path.join(' > ');
-    }
-    function onClick(e) {
-        const el = e.target;
-        if (!el || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return;
-        chrome.runtime.sendMessage({ type: 'RECORDED_EVENT', action: { type: 'click', locators: [{ CSS: getCss(el) }] } }).catch(() => {});
-    }
-    function onChange(e) {
-        const el = e.target; if (!el) return;
-        if (el.tagName === 'SELECT') chrome.runtime.sendMessage({ type: 'RECORDED_EVENT', action: { type: 'selectByValue', locators: [{ CSS: getCss(el) }], param: el.value } }).catch(() => {});
-        else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') chrome.runtime.sendMessage({ type: 'RECORDED_EVENT', action: { type: 'type', locators: [{ CSS: getCss(el) }], param: el.value } }).catch(() => {});
-    }
-    document.addEventListener('click', onClick, true);
-    document.addEventListener('change', onChange, true);
-    window.__yamlAutomatorStopRecorder = () => {
-        window.__yamlAutomatorRecording = false;
-        document.removeEventListener('click', onClick, true);
-        document.removeEventListener('change', onChange, true);
-    };
+  window.__replayRecorderCleanup = () => {
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('change', onChange, true);
+    document.removeEventListener('keydown', onKeyDown, true);
+    document.getElementById('__replay-rec-badge')?.remove();
+  };
 }
