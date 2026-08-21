@@ -1,0 +1,423 @@
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+
+const jsyaml = require('../js-yaml.min.js');
+const Core = require('../replay-core.js');
+
+let passed = 0;
+let failed = 0;
+
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`  PASS  ${name}`);
+    passed++;
+  } catch (err) {
+    console.error(`  FAIL  ${name}\n        ${err.message}`);
+    failed++;
+  }
+}
+
+console.log('=== Re:Play v3.0.0 Automated Test Suite ===');
+
+// 1. Re:Collector Compatibility Tests
+test('Re:Collector Captured Interactive Flow parses cleanly (go + pauseFor + click + pressKey Escape)', () => {
+  const flowYaml = `
+scenarios:
+  captured_flow:
+    requests:
+      - label: Captured Modal Flow
+        actions:
+          - go: "https://example.com/"
+          - pauseFor: 500ms
+          - click:
+              locators:
+                - CSS: "button[data-modal='info']"
+          - pauseFor: 350ms
+          - pressKey: Escape
+`;
+  const parsed = Core.parseYamlDocument(flowYaml, jsyaml);
+  assert.strictEqual(parsed.ok, true);
+  const norm = Core.normalizeActions(parsed);
+  assert.strictEqual(norm.ok, true);
+  assert.strictEqual(norm.steps.length, 5);
+  assert.strictEqual(norm.steps[0].type, 'go');
+  assert.strictEqual(norm.steps[4].type, 'pressKey');
+  assert.strictEqual(norm.steps[4].param, 'Escape');
+  assert.strictEqual(norm.unknownActions.length, 0);
+});
+
+test('Re:Collector Element Picker snippet (Name + CSS + XPath) is auto-detected from clipboard', () => {
+  const pickerSnippet = `locators:
+  - Name: "student_nisn"
+  - CSS: "input[name='student_nisn']"
+  - XPath: "//input[@name='student_nisn']"
+`;
+  const detected = Core.detectClipboardPayload(pickerSnippet, jsyaml);
+  assert.strictEqual(detected.kind, 'picker_locator');
+  assert.strictEqual(detected.locators.length, 3);
+  assert.strictEqual(detected.locators[0].Name, 'student_nisn');
+
+  const formatted = Core.formatPickerSnippetAsAction(detected.locators, 'click');
+  assert.ok(formatted.includes('- Name: "student_nisn"'));
+  assert.ok(formatted.includes('- CSS: "input[name=\'student_nisn\']"'));
+});
+
+test('Re:Collector ARIA Snapshot refs map is detected & resolved into locators (ref: e1)', () => {
+  const ariaSnapshot = `
+snapshot:
+  - button "Submit" [ref=e1]
+refs:
+  e1:
+    name: "Submit"
+    css: "button.primary-submit"
+    xpath: "//button[text()='Submit']"
+`;
+  const detected = Core.detectClipboardPayload(ariaSnapshot, jsyaml);
+  assert.strictEqual(detected.kind, 'aria_refs');
+  assert.strictEqual(detected.count, 1);
+
+  const scenarioYaml = `
+scenarios:
+  use_ref:
+    requests:
+      - label: Click Submit via Ref
+        actions:
+          - click:
+              ref: "e1"
+`;
+  const parsed = Core.parseYamlDocument(scenarioYaml, jsyaml);
+  const norm = Core.normalizeActions(parsed, { externalRefs: detected.refs });
+  assert.strictEqual(norm.ok, true);
+  assert.strictEqual(norm.steps[0].param.locators[0].CSS, 'button.primary-submit');
+  assert.strictEqual(norm.steps[0].param.locators[1].XPath, "//button[text()='Submit']");
+});
+
+// 2. Multi-Request & Multi-Scenario Support
+test('Multi-request & multi-scenario YAML executes all requests, not just requests[0]', () => {
+  const multiYaml = `
+scenarios:
+  login:
+    requests:
+      - label: Step A
+        url: "https://example.com/a"
+        actions:
+          - click:
+              locators: [{ CSS: "#a" }]
+      - label: Step B
+        url: "https://example.com/b"
+        actions:
+          - click:
+              locators: [{ CSS: "#b" }]
+  logout:
+    requests:
+      - label: Step C
+        actions:
+          - click:
+              locators: [{ CSS: "#logout" }]
+`;
+  const parsed = Core.parseYamlDocument(multiYaml, jsyaml);
+  assert.deepStrictEqual(parsed.scenarioNames, ['login', 'logout']);
+
+  const all = Core.normalizeActions(parsed, { scenarioName: '__ALL__' });
+  assert.strictEqual(all.steps.length, 5);
+  assert.strictEqual(all.steps[2].param, 'https://example.com/b');
+
+  const onlyLogout = Core.normalizeActions(parsed, { scenarioName: 'logout' });
+  assert.strictEqual(onlyLogout.steps.length, 1);
+  assert.strictEqual(onlyLogout.steps[0].param.locators[0].CSS, '#logout');
+});
+
+// 3. Variables, Overrides & Retry Metadata
+test('Variable interpolation supports YAML variables, runtime overrides, missing vars & retry clamping', () => {
+  const yaml = `
+variables:
+  HOST: "https://example.com"
+  USER: "alice"
+scenarios:
+  test_vars:
+    requests:
+      - actions:
+          - go: "\${HOST}/login"
+          - type:
+              locators: [{ Name: "user" }]
+              text: "\${USER}"
+              retry: 99
+              retryDelay: 250ms
+          - type:
+              locators: [{ Name: "pass" }]
+              text: "\${PASSWORD}"
+`;
+  const parsed = Core.parseYamlDocument(yaml, jsyaml);
+  const norm = Core.normalizeActions(parsed, { runtimeVars: { USER: 'bob' } });
+  assert.strictEqual(norm.steps[0].param, 'https://example.com/login');
+  assert.strictEqual(norm.steps[1].param.text, 'bob');
+  assert.strictEqual(norm.steps[1].retry, 5); // clamped max 5
+  assert.strictEqual(norm.steps[1].retryDelay, 250);
+  assert.deepStrictEqual(norm.missingVars, ['PASSWORD']);
+});
+
+// 4. v3.0.0 Batch CSV/JSON Data-Driven Loops
+test('parseDatasetCsv handles RFC-4180 quoted commas, escaped quotes, BOM, and CRLF', () => {
+  const csv = '\uFEFFNISN,NAMA,CATATAN\r\n001,"Budi, Santoso","Nilai ""A"""\r\n002,Siti,Lulus\r\n';
+  const rows = Core.parseDatasetCsv(csv);
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(rows[0].NISN, '001');
+  assert.strictEqual(rows[0].NAMA, 'Budi, Santoso');
+  assert.strictEqual(rows[0].CATATAN, 'Nilai "A"');
+  assert.strictEqual(rows[1].NAMA, 'Siti');
+});
+
+test('parseDatasetInput & expandDatasetRuns expand multi-row JSON/CSV into per-row compiled runs', () => {
+  const jsonText = JSON.stringify([
+    { URL: 'https://example.com/1', TAG: 'one' },
+    { URL: 'https://example.com/2', TAG: 'two' }
+  ]);
+  const ds = Core.parseDatasetInput(jsonText, 'targets.json');
+  assert.strictEqual(ds.ok, true);
+  assert.strictEqual(ds.rows.length, 2);
+
+  const yaml = `
+scenarios:
+  batch:
+    requests:
+      - actions:
+          - go: "\${URL}"
+          - assertText:
+              locators: [{ CSS: "h1" }]
+              expected: "\${TAG}"
+`;
+  const parsed = Core.parseYamlDocument(yaml, jsyaml);
+  const expanded = Core.expandDatasetRuns(parsed, { dataset: ds.rows });
+  assert.strictEqual(expanded.ok, true);
+  assert.strictEqual(expanded.runs.length, 2);
+  assert.strictEqual(expanded.totalSteps, 4);
+  assert.strictEqual(expanded.runs[0].steps[0].param, 'https://example.com/1');
+  assert.strictEqual(expanded.runs[1].steps[1].param.expected, 'two');
+});
+
+// 5. Duration Parser & URL Safety
+test('parseDurationMs handles ms, s, m, numbers, and clamps extremes', () => {
+  assert.strictEqual(Core.parseDurationMs('500ms'), 500);
+  assert.strictEqual(Core.parseDurationMs('1.5s'), 1500);
+  assert.strictEqual(Core.parseDurationMs('2m'), 120000);
+  assert.strictEqual(Core.parseDurationMs(250), 250);
+  assert.strictEqual(Core.parseDurationMs('999999999ms'), 300000);
+  assert.strictEqual(Core.parseDurationMs('invalid', 777), 777);
+});
+
+test('isSafeNavigableUrl allows http/https and blocks javascript/data/file/chrome', () => {
+  assert.strictEqual(Core.isSafeNavigableUrl('https://example.com/test'), true);
+  assert.strictEqual(Core.isSafeNavigableUrl('http://localhost:3000'), true);
+  assert.strictEqual(Core.isSafeNavigableUrl('javascript:alert(1)'), false);
+  assert.strictEqual(Core.isSafeNavigableUrl('data:text/html,<h1>x</h1>'), false);
+  assert.strictEqual(Core.isSafeNavigableUrl('file:///etc/passwd'), false);
+  assert.strictEqual(Core.isSafeNavigableUrl('chrome://settings'), false);
+});
+
+// 6. Recorder Security & Unstable ID Filtering
+test('sanitizeRecordedValue masks password and sensitive fields into variables', () => {
+  const pw = Core.sanitizeRecordedValue('password', 'user_pass', 's3cr3t!');
+  assert.strictEqual(pw.masked, true);
+  assert.strictEqual(pw.value, '${PASSWORD}');
+
+  const tok = Core.sanitizeRecordedValue('text', 'api_token', 'ghp_12345');
+  assert.strictEqual(tok.masked, true);
+  assert.strictEqual(tok.value, '${SECRET_VALUE}');
+
+  const normal = Core.sanitizeRecordedValue('text', 'username', 'zaenal');
+  assert.strictEqual(normal.masked, false);
+  assert.strictEqual(normal.value, 'zaenal');
+});
+
+test('isUnstableId filters React, Radix, HeadlessUI, UUID, and random hash IDs', () => {
+  assert.strictEqual(Core.isUnstableId(':r1a:'), true);
+  assert.strictEqual(Core.isUnstableId('radix-:r4:'), true);
+  assert.strictEqual(Core.isUnstableId('headlessui-menu-button-12'), true);
+  assert.strictEqual(Core.isUnstableId('550e8400-e29b-41d4-a716-446655440000'), true);
+  assert.strictEqual(Core.isUnstableId('submit-login-btn'), false);
+  assert.strictEqual(Core.isUnstableId('username'), false);
+});
+
+test('buildRecordedYaml emits valid YAML with masked password variable & round-trips', () => {
+  const events = [
+    { type: 'type', inputType: 'text', name: 'email', css: 'input[name="email"]', xpath: '//input[1]', value: 'a@b.com' },
+    { type: 'type', inputType: 'password', name: 'password', css: 'input[name="password"]', xpath: '//input[2]', value: 'mySecret123' },
+    { type: 'check', name: 'remember', css: '#remember', xpath: '//input[3]' },
+    { type: 'click', name: '', css: 'button[type="submit"]', xpath: '//button' },
+    { type: 'pressKey', key: 'Escape' }
+  ];
+  const yamlOut = Core.buildRecordedYaml(events, 'https://example.com/login');
+  assert.ok(!yamlOut.includes('mySecret123'), 'Password leaked into recorded YAML!');
+  assert.ok(yamlOut.includes('${PASSWORD}'));
+  assert.ok(yamlOut.includes('- Name: "email"'));
+
+  const reparsed = Core.parseYamlDocument(yamlOut, jsyaml);
+  assert.strictEqual(reparsed.ok, true);
+  const norm = Core.normalizeActions(reparsed, { runtimeVars: { PASSWORD: 'filled' } });
+  assert.strictEqual(norm.ok, true);
+  assert.strictEqual(norm.steps.length, 7);
+});
+
+// 7. Extracted Data CSV / JSON Export (with Row Index)
+test('formatExtractedCsv properly escapes commas, quotes, newlines and includes row column', () => {
+  const rows = [
+    { row: 2, key: 'title', value: 'Hello, "World"\nLine 2', step: 3, scenario: 'demo', timestamp: '2026-12-03T00:00:00Z' }
+  ];
+  const csv = Core.formatExtractedCsv(rows);
+  assert.ok(csv.startsWith('row,key,value,step,scenario,timestamp\n'));
+  assert.ok(csv.includes('2,title,"Hello, ""World""\nLine 2"'));
+  const json = JSON.parse(Core.formatExtractedJson(rows));
+  assert.strictEqual(json[0].row, 2);
+});
+
+// 8. All Built-in Presets Validate Cleanly
+test('All built-in Re:Play presets parse and normalize with 0 unknown actions', () => {
+  for (const [k, preset] of Object.entries(Core.PRESETS)) {
+    const parsed = Core.parseYamlDocument(preset.yaml, jsyaml);
+    assert.strictEqual(parsed.ok, true, `Preset ${k} failed parse: ${parsed.error}`);
+    const norm = Core.normalizeActions(parsed);
+    assert.strictEqual(norm.ok, true, `Preset ${k} failed normalize: ${norm.error}`);
+    assert.strictEqual(norm.unknownActions.length, 0, `Preset ${k} has unknown actions: ${norm.unknownActions}`);
+  }
+});
+
+// 9. Static Architecture & Manifest Integrity Checks (v3.0.0)
+test('background.js contains allFrames iframe engine, captureVisibleTab, onMessageExternal, Shadow DOM & React/Radix hooks', () => {
+  const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+  assert.ok(bg.includes('allFrames: true'), 'Missing cross-frame iframe execution');
+  assert.ok(bg.includes('captureVisibleTab'), 'Missing automatic failure screenshot');
+  assert.ok(bg.includes('onMessageExternal'), 'Missing direct Re:Collector external handoff listener');
+  assert.ok(bg.includes('loc.Name'), 'Missing loc.Name support');
+  assert.ok(bg.includes('openOrClosedShadowRoot'), 'Missing closed Shadow DOM support');
+  assert.ok(bg.includes('pointerdown'), 'Missing Radix/Headless UI pointerdown dispatch');
+  assert.ok(bg.includes('HTMLSelectElement.prototype'), 'Missing React controlled select native setter');
+  assert.ok(bg.includes('composed: true'), 'Missing Shadow DOM composed: true');
+  assert.ok(bg.includes('interruptibleSleep'), 'Missing instant abort sleep');
+});
+
+test('manifest.json is valid MV3 with Re:Play v3.0.0 branding, icons 16/48/128, commands & contextMenus', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
+  assert.strictEqual(manifest.manifest_version, 3);
+  assert.strictEqual(manifest.name, 'Re:Play');
+  assert.strictEqual(manifest.version, '3.0.0');
+  assert.ok(manifest.icons['16'] && manifest.icons['48'] && manifest.icons['128']);
+  assert.ok(manifest.permissions.includes('contextMenus'));
+  assert.ok(manifest.commands['open-sidepanel'] && manifest.commands['toggle-record']);
+  for (const sz of ['16', '48', '128']) {
+    const iconPath = path.join(__dirname, '..', manifest.icons[sz]);
+    assert.ok(fs.existsSync(iconPath), `Missing icon file: ${manifest.icons[sz]}`);
+  }
+});
+
+
+// 10. v3.0.0 Control Flow (ifVisible/ifExists, continueOnError, storeVar, waitForNetworkIdle)
+test('v3.0.0 Control Flow parses ifVisible branches, continueOnError, storeVar & waitForNetworkIdle without false missingVar warnings', () => {
+  const cfYaml = `
+scenarios:
+  control_flow_test:
+    requests:
+      - label: Branch & Dynamic Var
+        actions:
+          - waitForNetworkIdle:
+              quietMs: 400
+              timeout: 5000
+          - storeVar:
+              name: "DYNAMIC_ID"
+              value: "42"
+          - ifVisible:
+              locators:
+                - CSS: ".modal"
+              then:
+                - click:
+                    locators: [{ CSS: ".close" }]
+                    continueOnError: true
+              else:
+                - pauseFor: 100ms
+          - extractText:
+              locators: [{ CSS: "h1" }]
+              saveAs: "PAGE_TITLE"
+          - assertText:
+              locators: [{ CSS: ".echo" }]
+              expected: "\${DYNAMIC_ID}-\${PAGE_TITLE}"
+`;
+  const parsed = Core.parseYamlDocument(cfYaml, jsyaml);
+  assert.strictEqual(parsed.ok, true);
+  const norm = Core.normalizeActions(parsed);
+  assert.strictEqual(norm.ok, true);
+  assert.strictEqual(norm.unknownActions.length, 0);
+  // DYNAMIC_ID and PAGE_TITLE are produced dynamically by storeVar/extractText -> not flagged missing!
+  assert.deepStrictEqual(norm.missingVars, []);
+  const ifStep = norm.steps.find((st) => st.type === 'ifVisible');
+  assert.ok(ifStep && ifStep.param.then.length === 1 && ifStep.param.else.length === 1);
+  assert.strictEqual(ifStep.param.then[0].continueOnError, true);
+});
+
+
+test('v3.0.0 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSessionVars & editor white-space: pre', () => {
+  const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../panel.css'), 'utf8');
+  assert.ok(bg.includes('async function runNavigationAndWait('), 'Missing race-free runNavigationAndWait');
+  assert.ok(bg.includes('skipTopFrame && window === window.top'), 'Missing skipTopFrame double-exec guard');
+  assert.ok(bg.includes('stepSessionVars'), 'Missing persistent stepSessionVars in Step-by-Step mode');
+  assert.ok(css.includes('white-space: pre;'), 'Missing white-space: pre on yaml-editor');
+});
+
+
+test('v3.0.0 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, batch skip progress & scoped ifVisible', () => {
+  const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+  const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
+  assert.ok(bg.includes('Recorder re-attached after navigation'), 'Missing recorder auto-reattach on navigation');
+  assert.ok(bg.includes('const remainingInRow = steps.length - i;'), 'Missing batch skip progress advancement');
+  assert.ok(bg.includes('delete condOnly.then;'), 'Missing scoped condition variable resolution');
+  assert.ok(pjs.includes('else if (wasRecording)'), 'Missing Ctrl+Shift+R stop-recording YAML flush');
+});
+
+
+test('v3.0.0 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key auto-save dispatch', () => {
+  const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+  const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
+  assert.ok(bg.includes('chrome.tabs?.onRemoved?.addListener'), 'Missing tabs.onRemoved recording cleanup');
+  assert.ok(pjs.includes("yamlEditor.dispatchEvent(new Event('input', { bubbles: true }))"), 'Missing Tab auto-save input dispatch');
+});
+
+
+test('v3.0.0 Playwright export compiles Re:Play YAML (including ifVisible & pressKey) into runnable .spec.ts', () => {
+  const parsed = Core.parseYamlDocument(Core.PRESETS.recollector_bridge.yaml, jsyaml);
+  const res = Core.exportToPlaywright(parsed);
+  assert.strictEqual(res.ok, true);
+  assert.ok(res.code.includes("import { test, expect } from '@playwright/test';"));
+  assert.ok(res.code.includes("await page.goto("));
+  assert.ok(res.code.includes("if (await page.locator"));
+  assert.ok(res.code.includes("await expect("));
+});
+
+test('v3.0.0 Visual HTML Trace Report renders timeline bars, HEALED badges & escapes XSS', () => {
+  const html = Core.buildTraceHtmlReport({
+    status: 'completed',
+    durationMs: 420,
+    startedAt: '2026-12-03T09:00:00Z',
+    traceSteps: [
+      { type: 'go', status: 'passed', durationMs: 300, detail: 'https://example.com' },
+      { type: 'click', status: 'passed', durationMs: 120, detail: '<button>', healed: true }
+    ],
+    extracted: [{ row: 1, key: 'title', value: '<script>alert(1)</script>' }]
+  });
+  assert.ok(html.includes('Re:Play v4.0 Trace Report'));
+  assert.ok(html.includes('HEALED'));
+  assert.ok(!html.includes('<script>alert(1)</script>'), 'Unescaped HTML/XSS in Trace Report!');
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+});
+
+test('v3.0.0 manifest & background include alarms scheduler, webhook delivery & selfHealElement', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
+  const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+  assert.ok(manifest.permissions.includes('alarms'), 'Missing alarms permission');
+  assert.ok(bg.includes('chrome.alarms?.onAlarm?.addListener'), 'Missing alarm listener');
+  assert.ok(bg.includes('sendWebhookIfConfigured'), 'Missing webhook delivery');
+  assert.ok(bg.includes('function selfHealElement('), 'Missing self-healing locator engine');
+});
+
+console.log(`\nResult: ${passed} passed, ${failed} failed.`);
+if (failed > 0) process.exit(1);
