@@ -1,167 +1,927 @@
-const yamlEditor = document.getElementById('yamlEditor');
-const validationBar = document.getElementById('validationBar');
-const fileInput = document.getElementById('fileInput');
-const uploadBtn = document.getElementById('uploadBtn');
-const templateSelect = document.getElementById('templateSelect');
-const downloadYamlBtn = document.getElementById('downloadYamlBtn');
-const runBtn = document.getElementById('runBtn');
-const stopBtn = document.getElementById('stopBtn');
-const recBtn = document.getElementById('recBtn');
-const loopCheck = document.getElementById('loopCheck');
-const stepDelayInput = document.getElementById('stepDelay');
-const progressBar = document.getElementById('progressBar');
-const logArea = document.getElementById('logArea');
-const clearLogsBtn = document.getElementById('clearLogsBtn');
-const exportLogsBtn = document.getElementById('exportLogsBtn');
-const scriptNameInput = document.getElementById('scriptNameInput');
-const saveScriptBtn = document.getElementById('saveScriptBtn');
-const savedList = document.getElementById('savedList');
+/**
+ * Re:Play v3.0.0 — Side Panel Studio Controller
+ * Supports Batch CSV/JSON Data-Driven Loops, Failure Screenshots, Cross-Frame Locator Testing,
+ * Re:Collector Smart Clipboard & Direct External Handoff.
+ */
+(function () {
+  'use strict';
 
-let parsedActions = [], isRecording = false, recordedActions = [];
-const logHistory = [];
+  const Core = window.RePlayCore;
+  const $ = (id) => document.getElementById(id);
 
-const TEMPLATES = {
-    search: `scenarios:\n  web_search_demo:\n    requests:\n      - label: Example Search Flow\n        actions:\n          - go: https://example.com\n          - assertTitle: Example Domain\n          - waitFor:\n              locators:\n                - CSS: h1\n              value: 5s\n          - assertText:\n              locators:\n                - CSS: h1\n              param: Example Domain\n          - screenshot: example-home\n`,
-    scrape: `scenarios:\n  extract_demo:\n    requests:\n      - label: Extract & Capture\n        actions:\n          - go: https://example.com\n          - pauseFor: 1s\n          - extractText:\n              locators:\n                - CSS: h1\n              param: page_heading\n          - extractText:\n              locators:\n                - CSS: p\n              param: first_paragraph\n          - screenshot: extracted-page\n`
-};
+  // DOM Elements
+  const btnTheme = $('btnTheme');
+  const btnCopyId = $('btnCopyId');
+  const statusDot = $('statusDot');
+  const activeTabLabel = $('activeTabLabel');
+  const datasetPill = $('datasetPill');
+  const refsBadge = $('refsBadge');
+  const btnRun = $('btnRun');
+  const btnStep = $('btnStep');
+  const btnStop = $('btnStop');
+  const btnRecord = $('btnRecord');
+  const btnImportClip = $('btnImportClip');
+  const btnTestLocator = $('btnTestLocator');
+  const progressWrap = $('progressWrap');
+  const progressStepLabel = $('progressStepLabel');
+  const progressCounter = $('progressCounter');
+  const progressFill = $('progressFill');
+  const toastEl = $('toast');
+  const presetSelect = $('presetSelect');
+  const scenarioSelect = $('scenarioSelect');
+  const btnValidate = $('btnValidate');
+  const btnSaveYaml = $('btnSaveYaml');
+  const btnLoadYaml = $('btnLoadYaml');
+  const btnExportPw = $('btnExportPw');
+  const btnExportTrace = $('btnExportTrace');
+  const healCard = $('healCard');
+  const healText = $('healText');
+  const btnApplyHeal = $('btnApplyHeal');
+  const schedInterval = $('schedInterval');
+  const btnToggleSched = $('btnToggleSched');
+  const webhookInput = $('webhookInput');
+  const historyBadge = $('historyBadge');
+  const fileInput = $('fileInput');
+  const yamlEditor = $('yamlEditor');
+  const editorGutter = $('editorGutter');
+  const chkContinueRowErr = $('chkContinueRowErr');
+  const logBox = $('logBox');
+  const logCountEl = $('logCount');
+  const btnCopyLogs = $('btnCopyLogs');
+  const btnClearLogs = $('btnClearLogs');
+  const shotCard = $('shotCard');
+  const shotTitle = $('shotTitle');
+  const shotImg = $('shotImg');
+  const btnDownloadShot = $('btnDownloadShot');
+  const dataTableBody = $('dataTableBody');
+  const dataCountEl = $('dataCount');
+  const btnExportJson = $('btnExportJson');
+  const btnExportCsv = $('btnExportCsv');
+  const btnClearData = $('btnClearData');
+  const btnLoadDataset = $('btnLoadDataset');
+  const btnClearDataset = $('btnClearDataset');
+  const datasetInput = $('datasetInput');
+  const datasetMeta = $('datasetMeta');
+  const varsList = $('varsList');
+  const btnAddVar = $('btnAddVar');
+  const btnSyncVars = $('btnSyncVars');
 
-document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-        btn.classList.add('active');
-        document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
-    });
-});
+  // State
+  let activeTabId = null;
+  let activeTabUrl = '';
+  let isRunning = false;
+  let isRecording = false;
+  let recordedEvents = [];
+  let recordStartUrl = '';
+  let externalRefs = {};
+  let runtimeVars = {};
+  let datasetRows = [];
+  let datasetCols = [];
+  let extractedRows = [];
+  let logEntries = [];
+  let lastFailureShotUrl = '';
+  let lastRunTrace = null;
+  let lastHealSuggestion = null;
+  let scheduleEnabled = false;
+  let stepCursor = 0;
+  let toastTimer = null;
+  let saveTimer = null;
 
-function log(msg, type = 'info') {
-    const line = `[${new Date().toLocaleTimeString()}] ${msg}`;
-    logHistory.push(line);
+  const STORAGE_KEYS = {
+    YAML: 'replay_yaml_draft',
+    THEME: 'replay_theme',
+    VARS: 'replay_runtime_vars',
+    REFS: 'replay_external_refs',
+    HANDOFF: 'replay_pending_handoff'
+  };
+
+  // --- Utilities ---
+  function showToast(msg, kind = 'ok') {
+    toastEl.textContent = msg;
+    toastEl.className = `toast visible ${kind}`;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.classList.remove('visible');
+    }, 3400);
+  }
+
+  function appendLog(text, level = 'info') {
+    const time = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const full = `[${time}] ${text}`;
+    logEntries.push(full);
     const div = document.createElement('div');
-    div.className = `log-entry log-${type}`;
-    div.textContent = line;
-    logArea.appendChild(div);
-    logArea.scrollTop = logArea.scrollHeight;
-}
+    div.className = `log-line ${level}`;
+    div.textContent = full;
+    logBox.appendChild(div);
+    logBox.scrollTop = logBox.scrollHeight;
+    logCountEl.textContent = String(logEntries.length);
+  }
 
-function normalizeActions(rawActions) {
-    return rawActions.map(item => {
-        if (item && item.type) return item;
-        const keys = Object.keys(item || {});
-        if (keys.length === 1) {
-            const type = keys[0], val = item[type];
-            return (typeof val === 'object' && val !== null) ? { type, ...val } : { type, param: val };
-        }
-        return item;
-    });
-}
+  function updateStatusUI() {
+    btnRun.disabled = isRunning || isRecording;
+    btnStep.disabled = isRunning || isRecording;
+    btnStop.disabled = !isRunning;
+    btnRecord.disabled = isRunning;
+    btnRecord.classList.toggle('active', isRecording);
+    btnRecord.textContent = isRecording ? '■ Stop Rec' : '● Rec';
 
-function validateYAML() {
-    const text = yamlEditor.value.trim();
-    if (!text) {
-        parsedActions = [];
-        validationBar.textContent = 'Paste YAML, upload a file, or click Record.';
-        validationBar.className = 'validation-bar';
-        runBtn.disabled = true;
-        return;
+    statusDot.classList.remove('running', 'recording');
+    if (isRunning) statusDot.classList.add('running');
+    else if (isRecording) statusDot.classList.add('recording');
+  }
+
+  function updateDatasetUI() {
+    if (datasetRows.length > 0) {
+      datasetPill.textContent = `${datasetRows.length} row${datasetRows.length === 1 ? '' : 's'}`;
+      datasetPill.classList.remove('hidden');
+      datasetMeta.textContent = `${datasetRows.length} rows • cols: ${datasetCols.join(', ')}`;
+      btnClearDataset.style.display = 'inline-flex';
+    } else {
+      datasetPill.classList.add('hidden');
+      datasetMeta.textContent = 'No batch dataset loaded (single run mode).';
+      btnClearDataset.style.display = 'none';
     }
+  }
+
+  function updateRefsBadge(docRefs = {}) {
+    const mergedCount = Object.keys({ ...externalRefs, ...docRefs }).length;
+    if (mergedCount > 0) {
+      refsBadge.textContent = `${mergedCount} ref${mergedCount === 1 ? '' : 's'}`;
+      refsBadge.classList.remove('hidden');
+    } else {
+      refsBadge.classList.add('hidden');
+    }
+  }
+
+  function switchTab(tabName) {
+    document.querySelectorAll('.tab-btn').forEach((b) => {
+      const active = b.dataset.tab === tabName;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', String(active));
+    });
+    document.querySelectorAll('.tab-panel').forEach((p) => {
+      p.classList.toggle('active', p.id === `tab-${tabName}`);
+    });
+  }
+
+  // --- Active Tab Tracking ---
+  async function refreshActiveTab() {
     try {
-        const doc = jsyaml.load(text);
-        let raw = [];
-        if (doc && doc.scenarios) {
-            const keys = Object.keys(doc.scenarios);
-            if (keys.length > 0 && doc.scenarios[keys[0]].requests?.length > 0) raw = doc.scenarios[keys[0]].requests[0].actions || [];
-        } else if (doc && Array.isArray(doc.actions)) raw = doc.actions;
-        parsedActions = normalizeActions(raw);
-        if (parsedActions.length === 0) {
-            validationBar.textContent = 'Valid YAML, but no actions found.';
-            validationBar.className = 'validation-bar invalid';
-            runBtn.disabled = true;
-        } else {
-            validationBar.textContent = `Valid YAML • ${parsedActions.length} action(s) ready`;
-            validationBar.className = 'validation-bar valid';
-            runBtn.disabled = false;
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab) {
+        activeTabId = tab.id;
+        activeTabUrl = tab.url || '';
+        let host = activeTabUrl;
+        try {
+          host = new URL(activeTabUrl).host || activeTabUrl;
+        } catch {
+          // Keep raw URL
         }
-    } catch (err) {
-        parsedActions = [];
-        validationBar.textContent = `YAML Error: ${err.message.split('\n')[0]}`;
-        validationBar.className = 'validation-bar invalid';
-        runBtn.disabled = true;
+        activeTabLabel.textContent = host || tab.title || 'Active Tab';
+        activeTabLabel.title = activeTabUrl;
+      }
+    } catch {
+      activeTabLabel.textContent = 'No active tab';
     }
-}
+  }
 
-yamlEditor.addEventListener('input', validateYAML);
-uploadBtn.addEventListener('click', () => fileInput.click());
-fileInput.addEventListener('change', (e) => {
-    const file = e.target.files[0]; if (!file) return;
+  function updateEditorGutter() {
+    if (!editorGutter) return;
+    const count = Math.max(1, yamlEditor.value.split('\n').length);
+    const nums = [];
+    for (let i = 1; i <= count; i++) nums.push(i);
+    editorGutter.textContent = nums.join('\n');
+  }
+
+  // --- Scenario & YAML Compilation ---
+  function refreshScenarioDropdown() {
+    const parsed = Core.parseYamlDocument(yamlEditor.value, window.jsyaml);
+    const prev = scenarioSelect.value;
+    scenarioSelect.innerHTML = '';
+
+    const allOpt = document.createElement('option');
+    allOpt.value = '__ALL__';
+    allOpt.textContent = 'All Scenarios';
+    scenarioSelect.appendChild(allOpt);
+
+    if (parsed.ok) {
+      updateRefsBadge(parsed.refs);
+      for (const name of parsed.scenarioNames) {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        scenarioSelect.appendChild(opt);
+      }
+      if (parsed.scenarioNames.includes(prev)) {
+        scenarioSelect.value = prev;
+      }
+    } else {
+      updateRefsBadge({});
+    }
+  }
+
+  function getCompiledRuns() {
+    const parsed = Core.parseYamlDocument(yamlEditor.value, window.jsyaml);
+    if (!parsed.ok) {
+      showToast(parsed.error, 'err');
+      appendLog(parsed.error, 'error');
+      return null;
+    }
+    const expanded = Core.expandDatasetRuns(parsed, {
+      scenarioName: scenarioSelect.value,
+      runtimeVars,
+      externalRefs,
+      dataset: datasetRows
+    });
+    if (!expanded.ok) {
+      showToast(expanded.error, 'err');
+      appendLog(expanded.error, 'error');
+      return null;
+    }
+    if (expanded.missingVars.length > 0) {
+      appendLog(`Warning: unresolved variables (${expanded.missingVars.join(', ')}). Fill them in Vars tab.`, 'warn');
+    }
+    if (expanded.unknownActions.length > 0) {
+      appendLog(`Warning: unsupported actions (${expanded.unknownActions.join(', ')}).`, 'warn');
+    }
+    return expanded;
+  }
+
+  // --- Apply Incoming Re:Collector Payload (Clipboard or Direct Handoff) ---
+  function applyReCollectorPayload(payloadType, data) {
+    if (payloadType === 'scenario' && typeof data === 'string') {
+      yamlEditor.value = data;
+      stepCursor = 0;
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+      refreshScenarioDropdown();
+    updateEditorGutter();
+      switchTab('editor');
+      showToast('Imported Re:Collector Scenario YAML!');
+      appendLog('Imported Scenario YAML from Re:Collector.', 'success');
+      return true;
+    }
+    if (payloadType === 'aria_refs' && data && typeof data === 'object') {
+      externalRefs = { ...externalRefs, ...data };
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.REFS]: externalRefs });
+      refreshScenarioDropdown();
+    updateEditorGutter();
+      const count = Object.keys(data).length;
+      showToast(`Loaded ${count} ARIA refs (use ref: "e1", etc.).`);
+      appendLog(`Imported ${count} ARIA Snapshot refs from Re:Collector.`, 'success');
+      return true;
+    }
+    if (payloadType === 'picker_locator' && Array.isArray(data)) {
+      const snippet = Core.formatPickerSnippetAsAction(data, 'click');
+      const pos = yamlEditor.selectionStart ?? yamlEditor.value.length;
+      yamlEditor.value = yamlEditor.value.slice(0, pos) + '\n' + snippet + '\n' + yamlEditor.value.slice(pos);
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+      switchTab('editor');
+      showToast('Inserted Element Picker locator at cursor!');
+      appendLog('Inserted Re:Collector Element Picker locator snippet.', 'success');
+      return true;
+    }
+    return false;
+  }
+
+  // --- Extracted Data Table ---
+  function renderDataTable() {
+    dataCountEl.textContent = String(extractedRows.length);
+    dataTableBody.innerHTML = '';
+    if (extractedRows.length === 0) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 3;
+      td.className = 'empty-state';
+      td.textContent = 'No extracted values yet. Use extractText in your YAML.';
+      tr.appendChild(td);
+      dataTableBody.appendChild(tr);
+      return;
+    }
+    for (const row of extractedRows) {
+      const tr = document.createElement('tr');
+      const tdRow = document.createElement('td');
+      tdRow.className = 'mono';
+      tdRow.textContent = `#${row.row ?? 1}`;
+      const tdKey = document.createElement('td');
+      tdKey.className = 'mono';
+      tdKey.textContent = row.key;
+      const tdVal = document.createElement('td');
+      tdVal.textContent = row.value;
+      tr.appendChild(tdRow);
+      tr.appendChild(tdKey);
+      tr.appendChild(tdVal);
+      dataTableBody.appendChild(tr);
+    }
+  }
+
+  function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  // --- Variables Editor ---
+  function persistVars() {
+    chrome.storage?.local?.set?.({ [STORAGE_KEYS.VARS]: runtimeVars });
+  }
+
+  function renderVarsList() {
+    varsList.innerHTML = '';
+    const keys = Object.keys(runtimeVars);
+    if (keys.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = 'No runtime variable overrides. Click "Sync from YAML" or "+ Add Variable".';
+      varsList.appendChild(empty);
+      return;
+    }
+
+    for (const key of keys) {
+      const row = document.createElement('div');
+      row.className = 'var-row';
+
+      const keyInput = document.createElement('input');
+      keyInput.className = 'text-input';
+      keyInput.value = key;
+      keyInput.placeholder = 'VAR_NAME';
+      keyInput.addEventListener('change', () => {
+        const nextKey = keyInput.value.trim();
+        if (!nextKey || nextKey === key) return;
+        const val = runtimeVars[key];
+        delete runtimeVars[key];
+        runtimeVars[nextKey] = val;
+        persistVars();
+        renderVarsList();
+      });
+
+      const valInput = document.createElement('input');
+      valInput.className = 'text-input';
+      valInput.type = Core.isSensitiveField('', key) ? 'password' : 'text';
+      valInput.value = runtimeVars[key] ?? '';
+      valInput.placeholder = 'Value…';
+      valInput.addEventListener('input', () => {
+        runtimeVars[key] = valInput.value;
+        persistVars();
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn btn-sm btn-danger';
+      delBtn.textContent = '×';
+      delBtn.title = 'Remove variable';
+      delBtn.addEventListener('click', () => {
+        delete runtimeVars[key];
+        persistVars();
+        renderVarsList();
+      });
+
+      row.appendChild(keyInput);
+      row.appendChild(valInput);
+      row.appendChild(delBtn);
+      varsList.appendChild(row);
+    }
+  }
+
+  function syncVarsFromYaml() {
+    const parsed = Core.parseYamlDocument(yamlEditor.value, window.jsyaml);
+    if (!parsed.ok) {
+      showToast(parsed.error, 'err');
+      return;
+    }
+    let added = 0;
+    for (const [k, v] of Object.entries(parsed.variables || {})) {
+      if (!Object.prototype.hasOwnProperty.call(runtimeVars, k)) {
+        runtimeVars[k] = String(v ?? '');
+        added++;
+      }
+    }
+    const matches = yamlEditor.value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g);
+    for (const m of matches) {
+      if (!Object.prototype.hasOwnProperty.call(runtimeVars, m[1])) {
+        runtimeVars[m[1]] = '';
+        added++;
+      }
+    }
+    persistVars();
+    renderVarsList();
+    showToast(added > 0 ? `Synced ${added} variable(s) from YAML.` : 'Variables already in sync.');
+  }
+
+  // --- Event Listeners ---
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+  });
+
+  btnCopyId?.addEventListener('click', async () => {
+    const id = chrome.runtime?.id || 'unavailable';
+    try {
+      await navigator.clipboard.writeText(id);
+      showToast(`Copied Extension ID: ${id}`);
+    } catch {
+      showToast(`Extension ID: ${id}`);
+    }
+  });
+
+  btnTheme.addEventListener('click', () => {
+    const next = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
+    document.body.dataset.theme = next;
+    chrome.storage?.local?.set?.({ [STORAGE_KEYS.THEME]: next });
+  });
+
+  yamlEditor.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const start = yamlEditor.selectionStart;
+      const end = yamlEditor.selectionEnd;
+      yamlEditor.value = yamlEditor.value.slice(0, start) + '  ' + yamlEditor.value.slice(end);
+      yamlEditor.selectionStart = yamlEditor.selectionEnd = start + 2;
+      yamlEditor.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+
+  yamlEditor.addEventListener('scroll', () => {
+    if (editorGutter) editorGutter.scrollTop = yamlEditor.scrollTop;
+  });
+
+  yamlEditor.addEventListener('input', () => {
+    stepCursor = 0;
+    updateEditorGutter();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+      refreshScenarioDropdown();
+    updateEditorGutter();
+    }, 250);
+  });
+
+  presetSelect.addEventListener('change', () => {
+    const key = presetSelect.value;
+    if (key && Core.PRESETS[key]) {
+      yamlEditor.value = Core.PRESETS[key].yaml;
+      stepCursor = 0;
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+      refreshScenarioDropdown();
+    updateEditorGutter();
+      showToast(`Loaded preset: ${Core.PRESETS[key].label}`);
+    }
+    presetSelect.value = '';
+  });
+
+  btnValidate.addEventListener('click', () => {
+    const compiled = getCompiledRuns();
+    if (!compiled) return;
+    const msg = `Valid YAML: ${compiled.runs.length} run(s), ${compiled.totalSteps} total step(s), ${compiled.refsCount} ref(s)` +
+      (compiled.missingVars.length ? ` • ${compiled.missingVars.length} unset var(s)` : '');
+    showToast(msg, compiled.missingVars.length ? 'err' : 'ok');
+    appendLog(msg, compiled.missingVars.length ? 'warn' : 'success');
+  });
+
+  btnSaveYaml.addEventListener('click', () => {
+    downloadTextFile('replay-scenario.yaml', yamlEditor.value, 'application/x-yaml;charset=utf-8');
+    showToast('Saved replay-scenario.yaml');
+  });
+
+  btnLoadYaml.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => { yamlEditor.value = ev.target.result; validateYAML(); log(`Loaded file: ${file.name}`, 'success'); };
+    reader.onload = () => {
+      yamlEditor.value = String(reader.result || '');
+      stepCursor = 0;
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+      refreshScenarioDropdown();
+    updateEditorGutter();
+      showToast(`Opened ${file.name}`);
+    };
     reader.readAsText(file);
-});
-templateSelect.addEventListener('change', () => {
-    const key = templateSelect.value;
-    if (key && TEMPLATES[key]) { yamlEditor.value = TEMPLATES[key]; validateYAML(); log(`Loaded template: ${key}`, 'info'); templateSelect.value = ''; }
-});
-downloadYamlBtn.addEventListener('click', () => {
-    const text = yamlEditor.value; if (!text.trim()) return;
-    const blob = new Blob([text], { type: 'text/yaml' }); const url = URL.createObjectURL(blob);
-    chrome.downloads.download({ url, filename: `workflow-${Date.now()}.yaml`, saveAs: true }, () => setTimeout(() => URL.revokeObjectURL(url), 5000));
-});
-runBtn.addEventListener('click', () => {
-    if (parsedActions.length === 0) return;
-    runBtn.disabled = true; stopBtn.disabled = false; progressBar.style.width = '0%';
-    log(`Starting execution of ${parsedActions.length} actions...`, 'info');
-    chrome.runtime.sendMessage({ type: 'RUN_AUTOMATION', actions: parsedActions, loop: loopCheck.checked, stepDelay: parseInt(stepDelayInput.value, 10) || 300 });
-});
-stopBtn.addEventListener('click', () => { chrome.runtime.sendMessage({ type: 'STOP_AUTOMATION' }); stopBtn.disabled = true; });
-recBtn.addEventListener('click', () => {
-    isRecording = !isRecording;
-    if (isRecording) { recordedActions = []; recBtn.textContent = 'Stop Rec'; recBtn.classList.add('recording'); chrome.runtime.sendMessage({ type: 'START_RECORDING' }); }
-    else { recBtn.textContent = 'Record'; recBtn.classList.remove('recording'); chrome.runtime.sendMessage({ type: 'STOP_RECORDING' }); }
-});
+    fileInput.value = '';
+  });
 
-function renderSavedScripts() {
-    chrome.storage.local.get({ savedWorkflows: {} }, ({ savedWorkflows }) => {
-        savedList.innerHTML = '';
-        const names = Object.keys(savedWorkflows);
-        if (names.length === 0) { savedList.innerHTML = '<div style="font-size:12px;color:#64748b;text-align:center;margin-top:20px;">No saved workflows yet.</div>'; return; }
-        names.forEach(name => {
-            const row = document.createElement('div'); row.className = 'saved-item';
-            const title = document.createElement('span'); title.textContent = name;
-            const actions = document.createElement('div'); actions.style.display = 'flex'; actions.style.gap = '4px';
-            const loadBtn = document.createElement('button'); loadBtn.className = 'btn btn-sec'; loadBtn.textContent = 'Load';
-            loadBtn.onclick = () => { yamlEditor.value = savedWorkflows[name]; validateYAML(); document.querySelector('.tab-btn[data-tab="editor"]').click(); log(`Loaded saved workflow: ${name}`, 'info'); };
-            const delBtn = document.createElement('button'); delBtn.className = 'btn btn-stop'; delBtn.textContent = 'Del';
-            delBtn.onclick = () => { delete savedWorkflows[name]; chrome.storage.local.set({ savedWorkflows }, renderSavedScripts); };
-            actions.appendChild(loadBtn); actions.appendChild(delBtn); row.appendChild(title); row.appendChild(actions); savedList.appendChild(row);
-        });
+
+  // v4.0.0: Export to Playwright (.spec.ts)
+  btnExportPw?.addEventListener('click', () => {
+    const parsed = Core.parseYamlDocument(yamlEditor.value, window.jsyaml);
+    if (!parsed.ok) return showToast(parsed.error, 'err');
+    const res = Core.exportToPlaywright(parsed, {
+      scenarioName: scenarioSelect.value,
+      runtimeVars,
+      externalRefs
     });
-}
+    if (!res.ok) return showToast(res.error, 'err');
+    downloadTextFile('replay-flow.spec.ts', res.code, 'text/typescript;charset=utf-8');
+    showToast(`Exported ${res.stepCount} step(s) to replay-flow.spec.ts`);
+  });
 
-saveScriptBtn.addEventListener('click', () => {
-    const name = scriptNameInput.value.trim(), yaml = yamlEditor.value.trim();
-    if (!name || !yaml) return;
-    chrome.storage.local.get({ savedWorkflows: {} }, ({ savedWorkflows }) => {
-        savedWorkflows[name] = yaml;
-        chrome.storage.local.set({ savedWorkflows }, () => { scriptNameInput.value = ''; renderSavedScripts(); log(`Saved workflow "${name}".`, 'success'); });
+  // v4.0.0: Export Visual HTML Trace Report
+  btnExportTrace?.addEventListener('click', () => {
+    if (!lastRunTrace) return showToast('Run a scenario first to generate a Trace Report.', 'err');
+    const traceWithShot = { ...lastRunTrace, failureScreenshot: lastFailureShotUrl || '' };
+    const html = Core.buildTraceHtmlReport(traceWithShot);
+    downloadTextFile(`replay-trace-${Date.now()}.html`, html, 'text/html;charset=utf-8');
+    showToast('Downloaded Visual HTML Trace Report.');
+  });
+
+  // v4.0.0: Apply 1-Click Self-Healed Selector into YAML Editor
+  btnApplyHeal?.addEventListener('click', () => {
+    if (!lastHealSuggestion || !lastHealSuggestion.originalLocator || !lastHealSuggestion.healedCss) return;
+    const { originalLocator, healedCss } = lastHealSuggestion;
+    const escapedOrig = originalLocator.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const lineRe = new RegExp(`^([ \t]*-\s*)(?:CSS|Name|ID|XPath|Text)\s*:\s*["']?${escapedOrig}["']?.*$`, 'm');
+    if (lineRe.test(yamlEditor.value)) {
+      yamlEditor.value = yamlEditor.value.replace(lineRe, `$1CSS: ${JSON.stringify(healedCss)}`);
+      yamlEditor.dispatchEvent(new Event('input', { bubbles: true }));
+      healCard.classList.remove('visible');
+      showToast(`Healed locator → CSS: ${healedCss}`);
+      appendLog(`Applied healed locator in YAML: ${originalLocator} → CSS: ${healedCss}`, 'success');
+    } else {
+      showToast('Original locator line not found in YAML.', 'err');
+    }
+  });
+
+  // v4.0.0: Save Schedule & Webhook
+  btnToggleSched?.addEventListener('click', () => {
+    if (!scheduleEnabled) {
+      const compiled = getCompiledRuns();
+      if (!compiled) return;
+      const hasGo = compiled.runs[0]?.steps?.some((s) => s.type === 'go');
+      if (!hasGo) {
+        return showToast('Scheduled flows must include a "go:" URL step.', 'err');
+      }
+    }
+    scheduleEnabled = !scheduleEnabled;
+    const cfg = {
+      enabled: scheduleEnabled,
+      intervalMinutes: Number(schedInterval.value) || 60,
+      yaml: yamlEditor.value,
+      scenarioName: scenarioSelect.value,
+      webhookUrl: (webhookInput.value || '').trim()
+    };
+    chrome.runtime.sendMessage({ type: 'SAVE_SCHEDULE', config: cfg }, () => {
+      btnToggleSched.textContent = scheduleEnabled ? 'Disable' : 'Enable';
+      btnToggleSched.classList.toggle('btn-danger', scheduleEnabled);
+      showToast(scheduleEnabled ? `Scheduled every ${cfg.intervalMinutes} min.` : 'Schedule disabled.');
     });
-});
-clearLogsBtn.addEventListener('click', () => { logArea.innerHTML = ''; logHistory.length = 0; });
-exportLogsBtn.addEventListener('click', () => {
-    const blob = new Blob([logHistory.join('\n')], { type: 'text/plain' }); const url = URL.createObjectURL(blob);
-    chrome.downloads.download({ url, filename: `automator-logs-${Date.now()}.txt`, saveAs: true }, () => setTimeout(() => URL.revokeObjectURL(url), 5000));
-});
+  });
 
-chrome.runtime.onMessage.addListener((message) => {
-    if (message.type === 'LOG') log(message.msg, message.level);
-    else if (message.type === 'PROGRESS') progressBar.style.width = `${Math.round((message.current / message.total) * 100)}%`;
-    else if (message.type === 'EXTRACTED_DATA') log(`DATA [${message.key}] => ${message.value}`, 'success');
-    else if (message.type === 'RECORDED_EVENT' && isRecording) {
-        recordedActions.push(message.action);
-        yamlEditor.value = jsyaml.dump({ scenarios: { recorded_flow: { requests: [{ label: 'Recorded Session', actions: recordedActions }] } } }, { noRefs: true });
-        validateYAML();
-    } else if (message.type === 'FINISHED') { log('Automation completed.', 'success'); progressBar.style.width = '100%'; runBtn.disabled = false; stopBtn.disabled = true; }
-    else if (message.type === 'ERROR') { log(`Execution failed: ${message.msg}`, 'error'); runBtn.disabled = false; stopBtn.disabled = true; }
-});
+  // Batch Dataset Upload (CSV / JSON)
+  btnLoadDataset.addEventListener('click', () => datasetInput.click());
+  datasetInput.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = Core.parseDatasetInput(String(reader.result || ''), file.name);
+      if (!res.ok) {
+        showToast(res.error, 'err');
+        return;
+      }
+      datasetRows = res.rows;
+      datasetCols = res.columns;
+      updateDatasetUI();
+      showToast(`Loaded ${res.rows.length} batch row(s) from ${file.name}`);
+      appendLog(`Batch dataset loaded: ${res.rows.length} rows (${res.columns.join(', ')}).`, 'success');
+    };
+    reader.readAsText(file);
+    datasetInput.value = '';
+  });
 
-renderSavedScripts();
+  btnClearDataset.addEventListener('click', () => {
+    datasetRows = [];
+    datasetCols = [];
+    updateDatasetUI();
+    showToast('Cleared batch dataset (single run mode).');
+  });
+
+  // Run All Steps (or Batch Loop)
+  btnRun.addEventListener('click', async () => {
+    await refreshActiveTab();
+    const compiled = getCompiledRuns();
+    if (!compiled) return;
+
+    shotCard.classList.remove('visible');
+    lastFailureShotUrl = '';
+    isRunning = true;
+    stepCursor = 0;
+    updateStatusUI();
+    progressWrap.classList.add('visible');
+    progressStepLabel.textContent = 'Starting…';
+    progressCounter.textContent = `0 / ${compiled.totalSteps}`;
+    progressFill.style.width = '0%';
+    switchTab('console');
+
+    chrome.runtime.sendMessage({
+      type: 'START_AUTOMATION',
+      runs: compiled.runs,
+      tabId: activeTabId,
+      continueOnRowError: Boolean(chkContinueRowErr?.checked)
+    });
+  });
+
+  // Step-by-Step Execution
+  btnStep.addEventListener('click', async () => {
+    await refreshActiveTab();
+    const compiled = getCompiledRuns();
+    if (!compiled) return;
+    const steps = compiled.runs[0]?.steps || [];
+    if (steps.length === 0) return;
+
+    if (stepCursor >= steps.length) stepCursor = 0;
+    const step = steps[stepCursor];
+    isRunning = true;
+    updateStatusUI();
+    progressWrap.classList.add('visible');
+    progressStepLabel.textContent = `Step ${stepCursor + 1}: ${step.type}`;
+    progressCounter.textContent = `${stepCursor + 1} / ${steps.length}`;
+    progressFill.style.width = `${Math.round(((stepCursor + 1) / steps.length) * 100)}%`;
+
+    chrome.runtime.sendMessage(
+      { type: 'RUN_SINGLE_STEP', action: step, tabId: activeTabId, resetSession: stepCursor === 0 },
+      (res) => {
+        isRunning = false;
+        updateStatusUI();
+        if (res?.ok) {
+          stepCursor++;
+          showToast(`Step ${stepCursor}/${steps.length} (${step.type}) passed.`);
+        } else {
+          showToast(`Step ${stepCursor + 1} failed: ${res?.error || 'error'}`, 'err');
+          switchTab('console');
+        }
+      }
+    );
+  });
+
+  btnStop.addEventListener('click', () => {
+    chrome.runtime.sendMessage({ type: 'STOP_AUTOMATION' });
+  });
+
+  // Smart Record Toggle
+  btnRecord.addEventListener('click', async () => {
+    await refreshActiveTab();
+    if (!isRecording) {
+      recordedEvents = [];
+      recordStartUrl = activeTabUrl;
+      chrome.runtime.sendMessage({ type: 'START_RECORDING', tabId: activeTabId }, (res) => {
+        if (res?.status === 'recording') {
+          isRecording = true;
+          recordStartUrl = res.startUrl || activeTabUrl;
+          updateStatusUI();
+          showToast('Recording started (all frames) — interact with the page.');
+        } else {
+          showToast(res?.error || 'Could not start recorder on this tab.', 'err');
+        }
+      });
+    } else {
+      chrome.runtime.sendMessage({ type: 'STOP_RECORDING' }, () => {
+        isRecording = false;
+        updateStatusUI();
+        if (recordedEvents.length > 0) {
+          yamlEditor.value = Core.buildRecordedYaml(recordedEvents, recordStartUrl);
+          chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+          refreshScenarioDropdown();
+    updateEditorGutter();
+          switchTab('editor');
+          showToast(`Recorded ${recordedEvents.length} action(s) into YAML.`);
+        } else {
+          showToast('Recording stopped (no actions captured).', 'err');
+        }
+      });
+    }
+  });
+
+  // Re:Collector Smart Clipboard Bridge
+  btnImportClip.addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      const detected = Core.detectClipboardPayload(text, window.jsyaml);
+      if (detected.kind === 'empty') return showToast('Clipboard is empty.', 'err');
+      if (detected.kind === 'scenario') return applyReCollectorPayload('scenario', detected.raw);
+      if (detected.kind === 'aria_refs') return applyReCollectorPayload('aria_refs', detected.refs);
+      if (detected.kind === 'picker_locator') return applyReCollectorPayload('picker_locator', detected.locators);
+      showToast('Clipboard does not contain recognized YAML / Re:Collector data.', 'err');
+    } catch (err) {
+      showToast(`Clipboard read failed: ${err.message}`, 'err');
+    }
+  });
+
+  // Live Locator Tester (Cross-Frame + Shadow DOM)
+  btnTestLocator.addEventListener('click', async () => {
+    await refreshActiveTab();
+    const compiled = getCompiledRuns();
+    if (!compiled) return;
+    const steps = compiled.runs[0]?.steps || [];
+    const ordered = [...steps.slice(stepCursor), ...steps.slice(0, stepCursor)];
+    const candidate = ordered.find((s) => s.param && (Array.isArray(s.param.locators) || s.param.CSS || s.param.Name || s.param.ID || s.param.XPath));
+    if (!candidate) return showToast('No locator step found in YAML to highlight.', 'err');
+    const locs = Array.isArray(candidate.param.locators) ? candidate.param.locators : [candidate.param];
+    chrome.runtime.sendMessage({ type: 'HIGHLIGHT_LOCATORS', locators: locs, frame: candidate.param.frame || null, tabId: activeTabId }, (res) => {
+      if (res?.ok) {
+        const frameTxt = res.frameId ? ` in iframe #${res.frameId}` : '';
+        showToast(`Matched${frameTxt}: ${res.detail}`);
+        appendLog(`Locator test matched ${res.detail}${frameTxt}`, 'success');
+      } else {
+        showToast(res?.error || 'Element not found on active tab.', 'err');
+      }
+    });
+  });
+
+  // Failure Screenshot Download
+  btnDownloadShot.addEventListener('click', () => {
+    if (!lastFailureShotUrl) return;
+    const a = document.createElement('a');
+    a.href = lastFailureShotUrl;
+    a.download = `replay-failure-${Date.now()}.png`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  });
+
+  // Console Actions
+  btnCopyLogs.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(logEntries.join('\n'));
+      showToast('Copied logs to clipboard.');
+    } catch {
+      showToast('Could not copy logs.', 'err');
+    }
+  });
+
+  btnClearLogs.addEventListener('click', () => {
+    logEntries = [];
+    logBox.innerHTML = '';
+    logCountEl.textContent = '0';
+    shotCard.classList.remove('visible');
+    lastFailureShotUrl = '';
+  });
+
+  // Data Export Actions
+  btnExportJson.addEventListener('click', () => {
+    if (extractedRows.length === 0) return showToast('No data to export.', 'err');
+    downloadTextFile('replay-extracted.json', Core.formatExtractedJson(extractedRows), 'application/json;charset=utf-8');
+    showToast(`Exported ${extractedRows.length} row(s) as JSON.`);
+  });
+
+  btnExportCsv.addEventListener('click', () => {
+    if (extractedRows.length === 0) return showToast('No data to export.', 'err');
+    downloadTextFile('replay-extracted.csv', Core.formatExtractedCsv(extractedRows), 'text/csv;charset=utf-8');
+    showToast(`Exported ${extractedRows.length} row(s) as CSV.`);
+  });
+
+  btnClearData.addEventListener('click', () => {
+    extractedRows = [];
+    renderDataTable();
+  });
+
+  // Vars Actions
+  btnAddVar.addEventListener('click', () => {
+    let idx = Object.keys(runtimeVars).length + 1;
+    let key = `VAR_${idx}`;
+    while (Object.prototype.hasOwnProperty.call(runtimeVars, key)) {
+      idx++;
+      key = `VAR_${idx}`;
+    }
+    runtimeVars[key] = '';
+    persistVars();
+    renderVarsList();
+  });
+
+  btnSyncVars.addEventListener('click', syncVarsFromYaml);
+
+  // --- Background Message Listener ---
+  chrome.runtime?.onMessage?.addListener((msg) => {
+    if (!msg || !msg.type) return;
+
+    if (msg.type === 'LOG') {
+      appendLog(msg.text, msg.level || 'info');
+    } else if (msg.type === 'STEP_PROGRESS') {
+      progressWrap.classList.add('visible');
+      const rowPrefix = msg.totalRows > 1 ? `Row ${msg.rowIndex + 1}/${msg.totalRows} • ` : '';
+      progressStepLabel.textContent = `${rowPrefix}Step ${msg.stepIndex + 1}: ${msg.actionType} (${msg.status})`;
+      const current = msg.status === 'running' ? Math.min(msg.grandTotal, msg.globalIndex + 1) : Math.min(msg.grandTotal, msg.globalIndex);
+      progressCounter.textContent = `${current} / ${msg.grandTotal}`;
+      const pct = Math.round(((msg.globalIndex + (msg.status === 'running' ? 0.35 : 0)) / Math.max(1, msg.grandTotal)) * 100);
+      progressFill.style.width = `${Math.min(100, pct)}%`;
+    } else if (msg.type === 'EXTRACTED_DATA' && msg.row) {
+      extractedRows.push(msg.row);
+      renderDataTable();
+    } else if (msg.type === 'SELF_HEALED' && msg.healedCss) {
+      lastHealSuggestion = msg;
+      healText.textContent = `Healed: ${msg.originalLocator || 'locator'} → ${msg.healedCss}`;
+      healCard.classList.add('visible');
+    } else if (msg.type === 'RUN_TRACE' && msg.trace) {
+      lastRunTrace = msg.trace;
+    } else if (msg.type === 'FAILURE_SCREENSHOT' && msg.dataUrl) {
+      lastFailureShotUrl = msg.dataUrl;
+      shotImg.src = msg.dataUrl;
+      shotTitle.textContent = `Failure @ Step ${msg.stepIndex + 1} [${msg.actionType}]`;
+      shotCard.classList.add('visible');
+    } else if (msg.type === 'EXTERNAL_HANDOFF' && msg.payload) {
+      applyReCollectorPayload(msg.payload.payloadType, msg.payload.data);
+      chrome.storage?.local?.remove?.(STORAGE_KEYS.HANDOFF);
+    } else if (msg.type === 'AUTOMATION_DONE') {
+      isRunning = false;
+      updateStatusUI();
+      if (msg.status === 'completed') {
+        progressFill.style.width = '100%';
+        progressStepLabel.textContent = 'Completed';
+        showToast('Scenario completed successfully!');
+      } else if (msg.status === 'completed_with_errors') {
+        progressFill.style.width = '100%';
+        progressStepLabel.textContent = `Done (${msg.passedRows} ok, ${msg.failedRows} err)`;
+        showToast(`Batch done: ${msg.passedRows} passed, ${msg.failedRows} failed.`, 'err');
+      } else if (msg.status === 'aborted') {
+        progressStepLabel.textContent = 'Aborted';
+        showToast('Automation aborted.', 'err');
+      } else {
+        progressStepLabel.textContent = 'Failed';
+        showToast(msg.error || 'Automation failed.', 'err');
+      }
+    } else if (msg.type === 'RECORDED_EVENT' && msg.event) {
+      recordedEvents.push(msg.event);
+      appendLog(`Recorded [${msg.event.type}] ${msg.event.css || msg.event.key || ''}`, 'info');
+    } else if (msg.type === 'RECORDING_STATE') {
+      const wasRecording = isRecording;
+      isRecording = Boolean(msg.isRecording);
+      if (isRecording) {
+        recordedEvents = [];
+        recordStartUrl = msg.startUrl || activeTabUrl;
+        showToast('Recording started (shortcut).');
+      } else if (wasRecording) {
+        if (recordedEvents.length > 0) {
+          yamlEditor.value = Core.buildRecordedYaml(recordedEvents, recordStartUrl);
+          chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+          refreshScenarioDropdown();
+          updateEditorGutter();
+          switchTab('editor');
+          showToast(`Recorded ${recordedEvents.length} action(s) into YAML.`);
+        } else {
+          showToast('Recording stopped (no actions captured).', 'err');
+        }
+      }
+      updateStatusUI();
+    }
+  });
+
+  chrome.tabs?.onActivated?.addListener(refreshActiveTab);
+  chrome.tabs?.onUpdated?.addListener((tabId, info) => {
+    if (tabId === activeTabId && (info.url || info.status === 'complete')) {
+      refreshActiveTab();
+    }
+  });
+
+  // --- Initialization ---
+  async function init() {
+    await refreshActiveTab();
+
+    const stored = await new Promise((resolve) => {
+      if (!chrome.storage?.local) return resolve({});
+      chrome.storage.local.get(Object.values(STORAGE_KEYS), (res) => resolve(res || {}));
+    });
+
+    document.body.dataset.theme = stored[STORAGE_KEYS.THEME] || 'dark';
+    yamlEditor.value = stored[STORAGE_KEYS.YAML] || Core.PRESETS.recollector_bridge.yaml;
+    runtimeVars = stored[STORAGE_KEYS.VARS] || {};
+    externalRefs = stored[STORAGE_KEYS.REFS] || {};
+
+    if (stored[STORAGE_KEYS.HANDOFF]) {
+      const h = stored[STORAGE_KEYS.HANDOFF];
+      applyReCollectorPayload(h.payloadType, h.data);
+      chrome.storage?.local?.remove?.(STORAGE_KEYS.HANDOFF);
+    }
+
+    refreshScenarioDropdown();
+    updateEditorGutter();
+    renderVarsList();
+    renderDataTable();
+    updateDatasetUI();
+
+    chrome.runtime?.sendMessage?.({ type: 'GET_SCHEDULE' }, (res) => {
+      if (res?.schedule) {
+        scheduleEnabled = Boolean(res.schedule.enabled);
+        if (res.schedule.intervalMinutes) schedInterval.value = String(res.schedule.intervalMinutes);
+        if (res.schedule.webhookUrl) webhookInput.value = res.schedule.webhookUrl;
+        btnToggleSched.textContent = scheduleEnabled ? 'Disable' : 'Enable';
+        btnToggleSched.classList.toggle('btn-danger', scheduleEnabled);
+      }
+      if (Array.isArray(res?.history)) {
+        historyBadge.textContent = `${res.history.length} run${res.history.length === 1 ? '' : 's'}`;
+        if (res.history[0] && !lastRunTrace) lastRunTrace = res.history[0];
+      }
+    });
+
+    chrome.runtime?.sendMessage?.({ type: 'GET_STATE' }, (state) => {
+      if (state) {
+        isRunning = Boolean(state.isRunning);
+        isRecording = Boolean(state.isRecording);
+        updateStatusUI();
+      }
+    });
+  }
+
+  init();
+})();

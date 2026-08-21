@@ -1,94 +1,204 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>YAML Automator Studio</title>
-    <style>
-        * { box-sizing: border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: #0f172a; color: #e2e8f0; margin: 0; padding: 12px; display: flex; flex-direction: column; height: 100vh; }
-        .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-        h2 { font-size: 16px; margin: 0; color: #34d399; }
-        .badge { font-size: 10px; padding: 2px 8px; border-radius: 999px; background: rgba(52, 211, 153, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3); }
-        .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; background: #1e293b; padding: 4px; border-radius: 8px; margin-bottom: 10px; }
-        .tab-btn { background: transparent; color: #94a3b8; border: none; padding: 7px 6px; font-size: 12px; font-weight: 600; border-radius: 6px; cursor: pointer; }
-        .tab-btn.active { background: #334155; color: #f8fafc; }
-        .tab-panel { display: none; flex-direction: column; flex-grow: 1; min-height: 0; }
-        .tab-panel.active { display: flex; }
-        .toolbar { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
-        .btn { border: none; border-radius: 6px; padding: 8px 10px; font-size: 12px; font-weight: 600; cursor: pointer; transition: opacity 0.15s; }
-        .btn:hover { opacity: 0.9; }
-        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-        .btn-run { background: #10b981; color: #052e16; flex: 1; }
-        .btn-stop { background: #ef4444; color: #ffffff; }
-        .btn-rec { background: #f59e0b; color: #1c1917; }
-        .btn-rec.recording { background: #ef4444; color: #ffffff; }
-        .btn-sec { background: #334155; color: #e2e8f0; }
-        select, input[type="number"], input[type="text"] { background: #1e293b; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
-        textarea.editor { flex-grow: 1; width: 100%; background: #0b1120; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; resize: none; outline: none; margin-bottom: 8px; }
-        textarea.editor:focus { border-color: #34d399; }
-        .validation-bar { font-size: 11px; padding: 5px 8px; border-radius: 6px; margin-bottom: 8px; background: #1e293b; color: #94a3b8; }
-        .validation-bar.valid { color: #34d399; background: rgba(16, 185, 129, 0.12); }
-        .validation-bar.invalid { color: #f87171; background: rgba(239, 68, 68, 0.12); }
-        .options-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 12px; }
-        .progress-wrap { height: 6px; background: #1e293b; border-radius: 999px; overflow: hidden; margin-bottom: 8px; }
-        .progress-bar { height: 100%; width: 0%; background: linear-gradient(90deg, #10b981, #38bdf8); transition: width 0.2s ease; }
-        .log-area { flex-grow: 1; background: #0b1120; border: 1px solid #334155; border-radius: 6px; padding: 8px; overflow-y: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5; }
-        .log-entry { margin-bottom: 4px; padding-bottom: 3px; border-bottom: 1px solid #1e293b; }
-        .log-info { color: #38bdf8; }
-        .log-success { color: #34d399; }
-        .log-error { color: #f87171; }
-        .saved-list { flex-grow: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
-        .saved-item { display: flex; align-items: center; justify-content: space-between; background: #1e293b; padding: 8px 10px; border-radius: 6px; font-size: 12px; }
-        input[type="file"] { display: none; }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Re:Play Studio</title>
+  <link rel="stylesheet" href="panel.css" />
 </head>
-<body>
-    <div class="header"><h2>YAML Automator Studio</h2><span class="badge">v2.0</span></div>
-    <div class="tabs">
-        <button class="tab-btn active" data-tab="editor">Editor &amp; Run</button>
-        <button class="tab-btn" data-tab="saved">Saved</button>
-        <button class="tab-btn" data-tab="logs">Logs</button>
+<body data-theme="dark">
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="top-header">
+      <div class="brand-group">
+        <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
+        <div class="brand-title">
+          <span>Re:Play</span>
+          <span class="version-pill">v3.0</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btnCopyId" class="icon-btn" title="Copy Re:Play Extension ID (for Re:Collector direct pairing)" aria-label="Copy Extension ID" style="width:auto;padding:0 7px;font-family:var(--font-mono);font-size:10px;font-weight:600;">ID</button>
+        <button id="btnTheme" class="icon-btn" title="Toggle Dark / Light Theme" aria-label="Toggle Theme">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Active Tab, Batch Dataset & ARIA Refs Strip -->
+    <div class="context-strip">
+      <div class="tab-info">
+        <span id="statusDot" class="status-dot"></span>
+        <span id="activeTabLabel" class="tab-host">Detecting active tab…</span>
+      </div>
+      <span id="datasetPill" class="dataset-pill hidden" title="Loaded Batch CSV/JSON dataset rows">0 rows</span>
+      <span id="refsBadge" class="refs-badge hidden" title="Loaded ARIA Snapshot refs from Re:Collector">0 refs</span>
     </div>
-    <div class="tab-panel active" id="tab-editor">
-        <div class="toolbar">
-            <button id="uploadBtn" class="btn btn-sec">Upload .yaml</button>
-            <input type="file" id="fileInput" accept=".yaml,.yml">
-            <select id="templateSelect" style="flex:1;">
-                <option value="">Load Template...</option>
-                <option value="search">Example: Web Search &amp; Assert</option>
-                <option value="scrape">Example: Extract Text &amp; Screenshot</option>
-            </select>
-            <button id="downloadYamlBtn" class="btn btn-sec">Export</button>
-        </div>
-        <textarea id="yamlEditor" class="editor" spellcheck="false" placeholder="Paste or upload BlazeMeter/Taurus YAML here..."></textarea>
-        <div id="validationBar" class="validation-bar">Paste YAML, upload a file, or click Record.</div>
-        <div class="options-row">
-            <label style="cursor:pointer;"><input type="checkbox" id="loopCheck"> Loop Mode</label>
-            <label>Delay (ms): <input type="number" id="stepDelay" value="300" min="0" max="10000" step="100" style="width:68px;"></label>
-        </div>
-        <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
-        <div class="toolbar">
-            <button id="runBtn" class="btn btn-run" disabled>Run</button>
-            <button id="stopBtn" class="btn btn-stop" disabled>Stop</button>
-            <button id="recBtn" class="btn btn-rec">Record</button>
-        </div>
+
+    <!-- Primary Controls -->
+    <div class="controls-grid">
+      <button id="btnRun" class="btn btn-primary" title="Run all steps (or all loaded CSV/JSON batch rows)">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"></polygon></svg>
+        <span>Run</span>
+      </button>
+      <button id="btnStep" class="btn" title="Execute next single step (Step-by-Step)">Step</button>
+      <button id="btnStop" class="btn btn-danger" disabled title="Abort active execution immediately">Stop</button>
+      <button id="btnRecord" class="btn btn-record" title="Record clicks, inputs & keys across all frames (Ctrl+Shift+R)">● Rec</button>
     </div>
-    <div class="tab-panel" id="tab-saved">
-        <div class="toolbar">
-            <input type="text" id="scriptNameInput" placeholder="Workflow name..." style="flex:1;">
-            <button id="saveScriptBtn" class="btn btn-run" style="flex:0;">Save Current</button>
-        </div>
-        <div id="savedList" class="saved-list"></div>
+
+    <!-- Re:Collector Bridge Bar -->
+    <div class="bridge-bar">
+      <button id="btnImportClip" class="btn btn-bridge" title="Auto-import Re:Collector Scenario, Element Picker Locator, or ARIA Snapshot Refs from clipboard">
+        ⤓ Import Clipboard (Re:Collector)
+      </button>
+      <button id="btnTestLocator" class="btn" title="Highlight the next locator (including iframes & Shadow DOM) on the active page">
+        ◎ Test
+      </button>
     </div>
-    <div class="tab-panel" id="tab-logs">
-        <div class="toolbar">
-            <button id="clearLogsBtn" class="btn btn-sec">Clear Logs</button>
-            <button id="exportLogsBtn" class="btn btn-sec">Export Logs</button>
-        </div>
-        <div class="log-area" id="logArea"><div class="log-entry log-info">YAML Automator Studio v2.0 ready.</div></div>
+
+    <!-- Live Step Progress -->
+    <div id="progressWrap" class="progress-wrap">
+      <div class="progress-meta">
+        <span id="progressStepLabel">Ready</span>
+        <span id="progressCounter">0 / 0</span>
+      </div>
+      <div class="progress-track">
+        <div id="progressFill" class="progress-fill"></div>
+      </div>
     </div>
-    <script src="js-yaml.min.js"></script>
-    <script src="panel.js"></script>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- Segmented Tabs -->
+    <nav class="tabs-bar" role="tablist">
+      <button class="tab-btn active" data-tab="editor" role="tab" aria-selected="true">Editor</button>
+      <button class="tab-btn" data-tab="console" role="tab" aria-selected="false">
+        Logs <span id="logCount" class="tab-count">0</span>
+      </button>
+      <button class="tab-btn" data-tab="data" role="tab" aria-selected="false">
+        Data <span id="dataCount" class="tab-count">0</span>
+      </button>
+      <button class="tab-btn" data-tab="vars" role="tab" aria-selected="false">Vars</button>
+    </nav>
+
+    <!-- Tab 1: YAML Editor -->
+    <section id="tab-editor" class="tab-panel active">
+      <div class="sub-toolbar">
+        <select id="presetSelect" class="select-input" aria-label="Load Preset">
+          <option value="">Load Preset…</option>
+          <option value="recollector_bridge">Re:Collector Bridge (Refs + Name)</option>
+          <option value="batch_scraper">Batch CSV/JSON Loop Scraper</option>
+          <option value="form_login">Secure Form Login (Vars + Retry)</option>
+          <option value="modal_harvest_replay">SPA Modal &amp; Escape Replay</option>
+        </select>
+        <select id="scenarioSelect" class="select-input" aria-label="Select Scenario" style="max-width: 120px;">
+          <option value="__ALL__">All Scenarios</option>
+        </select>
+        <button id="btnValidate" class="btn btn-sm" title="Validate YAML syntax, actions & variables">Check</button>
+        <button id="btnSaveYaml" class="btn btn-sm" title="Download current YAML file">Save</button>
+        <button id="btnLoadYaml" class="btn btn-sm" title="Load .yaml file from disk">Open</button>
+        <button id="btnExportPw" class="btn btn-sm btn-bridge" title="Export scenario to Playwright TypeScript (.spec.ts)">→ PW</button>
+        <input id="fileInput" type="file" accept=".yaml,.yml,.txt" style="display:none" />
+      </div>
+      <div class="editor-frame">
+        <div id="editorGutter" class="editor-gutter" aria-hidden="true">1</div>
+        <textarea id="yamlEditor" class="yaml-editor" spellcheck="false" placeholder="Paste Taurus YAML or Re:Collector Captured Flow here…"></textarea>
+      </div>
+    </section>
+
+    <!-- Tab 2: Live Console + Failure Screenshot -->
+    <section id="tab-console" class="tab-panel">
+      <div class="sub-toolbar">
+        <button id="btnCopyLogs" class="btn btn-sm">Copy Logs</button>
+        <button id="btnExportTrace" class="btn btn-sm btn-bridge" title="Download visual HTML Trace Report of latest run">Trace HTML</button>
+        <button id="btnClearLogs" class="btn btn-sm">Clear</button>
+      </div>
+      <div id="healCard" class="heal-card">
+        <span id="healText" class="heal-text">Self-healed selector ready</span>
+        <button id="btnApplyHeal" class="btn btn-sm">Heal YAML</button>
+      </div>
+      <div id="shotCard" class="shot-card">
+        <div class="shot-header">
+          <span id="shotTitle">Failure Screenshot</span>
+          <button id="btnDownloadShot" class="btn btn-sm">Download PNG</button>
+        </div>
+        <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
+      </div>
+      <div id="logBox" class="log-box">
+        <div class="log-line info">Re:Play v4.0 ready (Control Flow + Network Idle + iframe + Shadow DOM + Batch Loop).</div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Extracted Data (extractText) -->
+    <section id="tab-data" class="tab-panel">
+      <div class="sub-toolbar">
+        <button id="btnExportJson" class="btn btn-sm">Export JSON</button>
+        <button id="btnExportCsv" class="btn btn-sm">Export CSV</button>
+        <button id="btnClearData" class="btn btn-sm">Clear</button>
+      </div>
+      <div class="data-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Row</th>
+              <th>Key</th>
+              <th>Value</th>
+            </tr>
+          </thead>
+          <tbody id="dataTableBody">
+            <tr><td colspan="3" class="empty-state">No extracted values yet. Use <code>extractText</code> in your YAML.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Tab 4: Runtime Variables & Batch Dataset -->
+    <section id="tab-vars" class="tab-panel">
+      <div class="dataset-card">
+        <div class="dataset-header">
+          <span class="dataset-title">Batch Dataset (CSV / JSON)</span>
+          <div style="display:flex;gap:4px;">
+            <button id="btnLoadDataset" class="btn btn-sm">Upload CSV/JSON</button>
+            <button id="btnClearDataset" class="btn btn-sm btn-danger" style="display:none;">Clear</button>
+          </div>
+          <input id="datasetInput" type="file" accept=".csv,.json,.txt" style="display:none" />
+        </div>
+        <div id="datasetMeta" class="dataset-meta">No batch dataset loaded (single run mode).</div>
+        <label class="dataset-opt">
+          <input id="chkContinueRowErr" type="checkbox" checked />
+          <span>Continue to next batch row if a row fails</span>
+        </label>
+      </div>
+      <div class="dataset-card">
+        <div class="dataset-header">
+          <span class="dataset-title">Schedule &amp; Webhook (v4.0)</span>
+          <span id="historyBadge" class="dataset-meta">0 runs</span>
+        </div>
+        <div class="sched-grid">
+          <select id="schedInterval" class="select-input" aria-label="Schedule Interval">
+            <option value="15">Every 15 min</option>
+            <option value="30">Every 30 min</option>
+            <option value="60" selected>Every 1 hour</option>
+            <option value="1440">Every 24 hours</option>
+          </select>
+          <button id="btnToggleSched" class="btn btn-sm">Enable</button>
+        </div>
+        <input id="webhookInput" class="text-input" placeholder="Optional Webhook URL (https://…)" />
+      </div>
+      <div class="sub-toolbar">
+        <button id="btnAddVar" class="btn btn-sm">+ Add Variable</button>
+        <button id="btnSyncVars" class="btn btn-sm" title="Detect variables from YAML">Sync from YAML</button>
+      </div>
+      <div id="varsList" class="vars-list"></div>
+    </section>
+  </div>
+
+  <script src="js-yaml.min.js"></script>
+  <script src="replay-core.js"></script>
+  <script src="panel.js"></script>
 </body>
 </html>
