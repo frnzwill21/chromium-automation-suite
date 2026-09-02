@@ -684,3 +684,57 @@ html, body {
   cursor: pointer;
 }
 
+/* v3.2.0: Synchronized Line Number Gutter & Batch Error Toggle */
+.editor-frame {
+  flex: 1;
+  min-height: 190px;
+  display: flex;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.editor-frame:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.editor-gutter {
+  width: 34px;
+  padding: 10px 6px 10px 4px;
+  background: var(--bg-surface);
+  border-right: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.52;
+  text-align: right;
+  user-select: none;
+  overflow: hidden;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.editor-frame .yaml-editor {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  min-height: 0;
+}
+
+.editor-frame .yaml-editor:focus {
+  border: none;
+  box-shadow: none;
+}
+
+.dataset-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
