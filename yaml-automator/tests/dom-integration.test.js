@@ -1,0 +1,256 @@
+/**
+ * Re:Play v3.2.0 — Real DOM Integration Test Suite
+ * Extracts `injectExecuteAction` directly from `background.js` and executes it
+ * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const bgCode = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+const fnStart = bgCode.indexOf('function injectExecuteAction(');
+const fnEnd = bgCode.indexOf('// --- Hardened Smart Recorder');
+assert.ok(fnStart > 0 && fnEnd > fnStart, 'Could not locate injectExecuteAction in background.js');
+const injectSource = bgCode.slice(fnStart, fnEnd);
+
+class MockEvent {
+  constructor(type, init = {}) {
+    this.type = type;
+    Object.assign(this, init);
+  }
+}
+
+class MockElement {
+  constructor(tagName, attrs = {}, text = '') {
+    this.tagName = tagName.toUpperCase();
+    this.attrs = { ...attrs };
+    this.id = attrs.id || '';
+    this.type = attrs.type || '';
+    this.value = attrs.value || '';
+    this.checked = Boolean(attrs.checked);
+    this.innerText = text;
+    this.textContent = text;
+    this.children = [];
+    this.options = [];
+    this.style = { display: 'block', visibility: 'visible', opacity: '1' };
+    this.isConnected = true;
+    this.shadowRoot = null;
+    this.events = [];
+    this.focused = false;
+  }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  scrollIntoView() {}
+  focus() { this.focused = true; }
+  getBoundingClientRect() { return { left: 10, top: 20, width: 120, height: 36 }; }
+  dispatchEvent(ev) { this.events.push(ev); return true; }
+  click() {
+    this.events.push({ type: 'native_click' });
+    if (this.tagName === 'INPUT' && this.type === 'checkbox') this.checked = !this.checked;
+  }
+}
+
+function createSandbox(currentUrl = 'https://app.example.com/portal') {
+  const inputNameEl = new MockElement('input', { name: 'student_nisn', type: 'text' });
+  const radixBtnEl = new MockElement('button', { id: 'open-menu' }, 'Open Menu');
+  const selectEl = new MockElement('select', { id: 'grade-select' });
+  selectEl.options = [
+    { value: '10', textContent: 'Grade X' },
+    { value: '12', textContent: 'Grade XII' }
+  ];
+  const checkboxEl = new MockElement('input', { id: 'agree', type: 'checkbox', checked: false });
+  const hiddenEl = new MockElement('div', { id: 'hidden-box' }, 'Secret');
+  hiddenEl.style.display = 'none';
+
+  // Shadow DOM host & inner button
+  const shadowBtn = new MockElement('button', { 'data-shadow': 'save' }, 'Save Inside Shadow');
+  const shadowHost = new MockElement('custom-widget', { id: 'widget-host' });
+  shadowHost.shadowRoot = {
+    querySelector(sel) {
+      if (sel === 'button[data-shadow="save"]') return shadowBtn;
+      return null;
+    },
+    querySelectorAll() { return [shadowBtn]; }
+  };
+
+  const allLight = [inputNameEl, radixBtnEl, selectEl, checkboxEl, hiddenEl, shadowHost];
+
+  const documentMock = {
+    body: new MockElement('body'),
+    activeElement: radixBtnEl,
+    getElementById(id) {
+      return allLight.find((e) => e.id === id) || null;
+    },
+    querySelector(sel) {
+      if (sel === '[name="student_nisn"]') return inputNameEl;
+      if (sel === '#open-menu') return radixBtnEl;
+      if (sel === '#grade-select') return selectEl;
+      if (sel === '#agree') return checkboxEl;
+      if (sel === '#hidden-box') return hiddenEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === '*') return allLight;
+      return allLight;
+    },
+    evaluate(xpath) {
+      if (xpath === '//button[@id="open-menu"]') return { singleNodeValue: radixBtnEl };
+      return { singleNodeValue: null };
+    }
+  };
+
+  const sandbox = {
+    window: {
+      location: { href: currentUrl },
+      getComputedStyle: (el) => el.style,
+      scrollTo: () => {}
+    },
+    document: documentMock,
+    XPathResult: { FIRST_ORDERED_NODE_TYPE: 9 },
+    Event: MockEvent,
+    InputEvent: MockEvent,
+    MouseEvent: MockEvent,
+    PointerEvent: MockEvent,
+    KeyboardEvent: MockEvent,
+    HTMLInputElement: { prototype: {} },
+    HTMLTextAreaElement: { prototype: {} },
+    HTMLSelectElement: { prototype: {} },
+    setTimeout: () => {},
+    CSS: { escape: (s) => s }
+  };
+
+  sandbox.window.top = sandbox.window;
+  vm.createContext(sandbox);
+  vm.runInContext(injectSource, sandbox);
+
+  return {
+    exec: (actionType, param, frameFilter = null, skipTopFrame = false) => sandbox.injectExecuteAction(actionType, param, frameFilter, skipTopFrame),
+    els: { inputNameEl, radixBtnEl, selectEl, checkboxEl, hiddenEl, shadowBtn }
+  };
+}
+
+let passed = 0;
+let failed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    console.log(`  PASS  ${name}`);
+    passed++;
+  } catch (err) {
+    console.error(`  FAIL  ${name}\n        ${err.message}`);
+    failed++;
+  }
+}
+
+console.log('=== Re:Play v3.2.0 DOM Integration Test Suite ===');
+
+test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
+  const { exec, els } = createSandbox();
+  const res = exec('type', { locators: [{ Name: 'student_nisn' }], text: '0071234567' });
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(els.inputNameEl.value, '0071234567');
+  assert.strictEqual(els.inputNameEl.focused, true);
+  assert.deepStrictEqual(els.inputNameEl.events.map((e) => e.type), ['input', 'change']);
+});
+
+test('Shadow DOM piercing locates & clicks button inside shadowRoot with Radix pointerdown sequence', () => {
+  const { exec, els } = createSandbox();
+  const res = exec('click', { locators: [{ CSS: 'button[data-shadow="save"]' }] });
+  assert.strictEqual(res.ok, true);
+  const types = els.shadowBtn.events.map((e) => e.type);
+  assert.ok(types.includes('pointerdown'), 'Missing pointerdown');
+  assert.ok(types.includes('mousedown'), 'Missing mousedown');
+  assert.ok(types.includes('mouseup'), 'Missing mouseup');
+  assert.ok(types.includes('native_click'), 'Missing native click');
+});
+
+test('select action matches by visible option text & dispatches input + change', () => {
+  const { exec, els } = createSandbox();
+  const res = exec('select', { locators: [{ ID: 'grade-select' }], value: 'Grade XII' });
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(els.selectEl.value, '12');
+  assert.deepStrictEqual(els.selectEl.events.map((e) => e.type), ['input', 'change']);
+});
+
+test('pressKey Escape dispatches keydown + keyup with code=Escape, keyCode=27 & composed=true', () => {
+  const { exec, els } = createSandbox();
+  const res = exec('pressKey', 'Escape');
+  assert.strictEqual(res.ok, true);
+  const kd = els.radixBtnEl.events.find((e) => e.type === 'keydown');
+  assert.ok(kd);
+  assert.strictEqual(kd.code, 'Escape');
+  assert.strictEqual(kd.keyCode, 27);
+  assert.strictEqual(kd.composed, true);
+  assert.strictEqual(kd.cancelable, true);
+});
+
+test('XPath locator works on extractText & assertText', () => {
+  const { exec } = createSandbox();
+  const ext = exec('extractText', { locators: [{ XPath: '//button[@id="open-menu"]' }] });
+  assert.strictEqual(ext.ok, true);
+  assert.strictEqual(ext.value, 'Open Menu');
+  const asrt = exec('assertText', { locators: [{ XPath: '//button[@id="open-menu"]' }], expected: 'Open' });
+  assert.strictEqual(asrt.ok, true);
+});
+
+test('check/uncheck toggles checkbox state idempotently', () => {
+  const { exec, els } = createSandbox();
+  assert.strictEqual(els.checkboxEl.checked, false);
+  exec('check', { locators: [{ ID: 'agree' }] });
+  assert.strictEqual(els.checkboxEl.checked, true);
+  // Calling check again should keep it checked (not uncheck!)
+  exec('check', { locators: [{ ID: 'agree' }] });
+  assert.strictEqual(els.checkboxEl.checked, true);
+  exec('uncheck', { locators: [{ ID: 'agree' }] });
+  assert.strictEqual(els.checkboxEl.checked, false);
+});
+
+test('assertVisible passes for visible elements and fails for display:none elements', () => {
+  const { exec } = createSandbox();
+  assert.strictEqual(exec('assertVisible', { locators: [{ ID: 'open-menu' }] }).ok, true);
+  assert.strictEqual(exec('assertVisible', { locators: [{ ID: 'hidden-box' }] }).ok, false);
+});
+
+test('frameFilter skips mismatched iframe URLs and executes on matching iframe URLs', () => {
+  const { exec } = createSandbox('https://sso.school.sch.id/auth/frame');
+  const skipped = exec('click', { locators: [{ ID: 'open-menu' }] }, 'payment.gateway');
+  assert.strictEqual(skipped.skippedFrame, true);
+  const matched = exec('click', { locators: [{ ID: 'open-menu' }] }, 'sso.school.sch.id');
+  assert.strictEqual(matched.ok, true);
+});
+
+
+test('skipTopFrame prevents double execution on top frame during allFrames iframe fallback', () => {
+  const { exec } = createSandbox();
+  const skipped = exec('click', { locators: [{ ID: 'open-menu' }] }, null, true);
+  assert.strictEqual(skipped.skippedFrame, true);
+});
+
+
+test('Self-healing locator recovers from broken CSS selector using semantic _refName & returns healedCss', () => {
+  const { exec, els } = createSandbox();
+  const res = exec('click', {
+    locators: [{ CSS: '.broken-old-selector-xyz' }],
+    _refName: 'Open Menu'
+  });
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.healed, true);
+  assert.strictEqual(res.healedCss, '#open-menu');
+  assert.ok(els.radixBtnEl.events.some((e) => e.type === 'native_click'));
+});
+
+
+test('Self-healing skips unstable React :r1: IDs and emits valid selector instead of #:r1:', () => {
+  const { exec, els } = createSandbox();
+  els.radixBtnEl.id = ':r1:';
+  els.radixBtnEl.setAttribute('aria-label', 'Open Menu');
+  const res = exec('click', { locators: [{ CSS: '.broken-selector' }], _refName: 'Open Menu' });
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.healed, true);
+  assert.ok(!res.healedCss.includes(':r1:'), `Leaked unstable React ID: ${res.healedCss}`);
+  assert.strictEqual(res.healedCss, 'button[aria-label="Open Menu"]');
+});
+
+console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);
+if (failed > 0) process.exit(1);
