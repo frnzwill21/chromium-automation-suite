@@ -1,5 +1,5 @@
 /**
- * Re:Play v3.0.0 — Side Panel Studio Controller
+ * Re:Play v3.1.0 — Side Panel Studio Controller
  * Supports Batch CSV/JSON Data-Driven Loops, Failure Screenshots, Cross-Frame Locator Testing,
  * Re:Collector Smart Clipboard & Direct External Handoff.
  */
