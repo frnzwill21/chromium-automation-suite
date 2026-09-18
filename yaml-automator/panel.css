@@ -738,3 +738,35 @@ html, body {
   cursor: pointer;
 }
 
+/* v4.0.0: Self-Heal Banner & Schedule Card */
+.heal-card {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--amber-ink);
+  font-size: 11px;
+}
+
+.heal-card.visible {
+  display: flex;
+}
+
+.heal-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+
+.sched-grid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 5px;
+  align-items: center;
+}
