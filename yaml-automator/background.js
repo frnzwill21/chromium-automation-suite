@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.0.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.0.3 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -87,13 +87,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.0.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.0.3' });
   });
   return true;
 });
 
 
-// --- v4.0.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.0.3: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -1056,7 +1056,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.0.0: Self-Healing Semantic Locator Fallback ---
+  // --- v4.0.3: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
