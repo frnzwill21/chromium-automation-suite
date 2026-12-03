@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.0.3 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.1.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -87,13 +87,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.0.3' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.1.0' });
   });
   return true;
 });
 
 
-// --- v4.0.3: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.1.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -1056,7 +1056,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.0.3: Self-Healing Semantic Locator Fallback ---
+  // --- v4.1.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -1414,8 +1414,18 @@ function injectSmartRecorder() {
   function onClick(e) {
     const rawTarget = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
     if (!rawTarget || rawTarget.nodeType !== 1) return;
-    const interactive = rawTarget.closest?.('button, a, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary, label') || rawTarget;
+    const interactive = rawTarget.closest?.('button, a, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [aria-expanded], [aria-haspopup], [data-state], summary, label') || rawTarget;
     const tag = interactive.tagName;
+    const inPopup = Boolean(interactive.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="popover"], dialog[open], details[open], [data-state="open"]'));
+    const isTrigger = Boolean(
+      tag === 'SUMMARY' ||
+      interactive.hasAttribute?.('aria-expanded') ||
+      interactive.hasAttribute?.('aria-haspopup') ||
+      interactive.hasAttribute?.('aria-controls') ||
+      interactive.hasAttribute?.('data-modal') ||
+      interactive.hasAttribute?.('data-dialog') ||
+      interactive.hasAttribute?.('data-state')
+    );
     if (tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (tag === 'INPUT') {
       const t = (interactive.type || 'text').toLowerCase();
@@ -1424,7 +1434,8 @@ function injectSmartRecorder() {
           type: interactive.checked ? 'check' : 'uncheck',
           name: interactive.getAttribute('name') || '',
           css: buildCss(interactive),
-          xpath: buildXPath(interactive)
+          xpath: buildXPath(interactive),
+          inPopup
         });
       }
       return;
@@ -1433,7 +1444,9 @@ function injectSmartRecorder() {
       type: 'click',
       name: interactive.getAttribute('name') || '',
       css: buildCss(interactive),
-      xpath: buildXPath(interactive)
+      xpath: buildXPath(interactive),
+      isTrigger,
+      inPopup
     });
   }
 
@@ -1442,13 +1455,15 @@ function injectSmartRecorder() {
     if (!el || el.nodeType !== 1) return;
     const tag = el.tagName;
     if (tag === 'SELECT') {
-      emit({ type: 'select', name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value });
+      const inPopup = Boolean(el.closest?.('[role="dialog"], [role="alertdialog"], dialog[open], details[open], [data-state="open"]'));
+      emit({ type: 'select', name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value, inPopup });
       return;
     }
     if (tag === 'INPUT' || tag === 'TEXTAREA') {
       const inputType = (el.type || 'text').toLowerCase();
       if (inputType === 'checkbox' || inputType === 'radio' || inputType === 'submit' || inputType === 'button') return;
-      emit({ type: 'type', inputType, name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value });
+      const inPopup = Boolean(el.closest?.('[role="dialog"], [role="alertdialog"], dialog[open], details[open], [data-state="open"]'));
+      emit({ type: 'type', inputType, name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value, inPopup });
     }
   }
 

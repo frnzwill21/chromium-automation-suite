@@ -19,7 +19,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.0.3 Automated Test Suite ===');
+console.log('=== Re:Play v4.1.0 Automated Test Suite ===');
 
 // 1. Re:Collector Compatibility Tests
 test('Re:Collector Captured Interactive Flow parses cleanly (go + pauseFor + click + pressKey Escape)', () => {
@@ -158,7 +158,7 @@ scenarios:
   assert.deepStrictEqual(norm.missingVars, ['PASSWORD']);
 });
 
-// 4. v4.0.3 Batch CSV/JSON Data-Driven Loops
+// 4. v4.1.0 Batch CSV/JSON Data-Driven Loops
 test('parseDatasetCsv handles RFC-4180 quoted commas, escaped quotes, BOM, and CRLF', () => {
   const csv = '\uFEFFNISN,NAMA,CATATAN\r\n001,"Budi, Santoso","Nilai ""A"""\r\n002,Siti,Lulus\r\n';
   const rows = Core.parseDatasetCsv(csv);
@@ -283,7 +283,7 @@ test('All built-in Re:Play presets parse and normalize with 0 unknown actions', 
   }
 });
 
-// 9. Static Architecture & Manifest Integrity Checks (v4.0.3)
+// 9. Static Architecture & Manifest Integrity Checks (v4.1.0)
 test('background.js contains allFrames iframe engine, captureVisibleTab, onMessageExternal, Shadow DOM & React/Radix hooks', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   assert.ok(bg.includes('allFrames: true'), 'Missing cross-frame iframe execution');
@@ -297,11 +297,11 @@ test('background.js contains allFrames iframe engine, captureVisibleTab, onMessa
   assert.ok(bg.includes('interruptibleSleep'), 'Missing instant abort sleep');
 });
 
-test('manifest.json is valid MV3 with Re:Play v4.0.3 branding, icons 16/48/128, commands & contextMenus', () => {
+test('manifest.json is valid MV3 with Re:Play v4.1.0 branding, icons 16/48/128, commands & contextMenus', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   assert.strictEqual(manifest.manifest_version, 3);
   assert.strictEqual(manifest.name, 'Re:Play');
-  assert.strictEqual(manifest.version, '4.0.3');
+  assert.strictEqual(manifest.version, '4.1.0');
   assert.ok(manifest.icons['16'] && manifest.icons['48'] && manifest.icons['128']);
   assert.ok(manifest.permissions.includes('contextMenus'));
   assert.ok(manifest.commands['open-sidepanel'] && manifest.commands['toggle-record']);
@@ -312,8 +312,8 @@ test('manifest.json is valid MV3 with Re:Play v4.0.3 branding, icons 16/48/128, 
 });
 
 
-// 10. v4.0.3 Control Flow (ifVisible/ifExists, continueOnError, storeVar, waitForNetworkIdle)
-test('v4.0.3 Control Flow parses ifVisible branches, continueOnError, storeVar & waitForNetworkIdle without false missingVar warnings', () => {
+// 10. v4.1.0 Control Flow (ifVisible/ifExists, continueOnError, storeVar, waitForNetworkIdle)
+test('v4.1.0 Control Flow parses ifVisible branches, continueOnError, storeVar & waitForNetworkIdle without false missingVar warnings', () => {
   const cfYaml = `
 scenarios:
   control_flow_test:
@@ -355,7 +355,7 @@ scenarios:
 });
 
 
-test('v4.0.3 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSessionVars & editor white-space: pre', () => {
+test('v4.1.0 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSessionVars & editor white-space: pre', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '../panel.css'), 'utf8');
   assert.ok(bg.includes('async function runNavigationAndWait('), 'Missing race-free runNavigationAndWait');
@@ -365,7 +365,7 @@ test('v4.0.3 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSes
 });
 
 
-test('v4.0.3 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, batch skip progress & scoped ifVisible', () => {
+test('v4.1.0 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, batch skip progress & scoped ifVisible', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
   assert.ok(bg.includes('Recorder re-attached after navigation'), 'Missing recorder auto-reattach on navigation');
@@ -375,7 +375,7 @@ test('v4.0.3 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, 
 });
 
 
-test('v4.0.3 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key auto-save dispatch', () => {
+test('v4.1.0 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key auto-save dispatch', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
   assert.ok(bg.includes('chrome.tabs?.onRemoved?.addListener'), 'Missing tabs.onRemoved recording cleanup');
@@ -383,7 +383,7 @@ test('v4.0.3 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key aut
 });
 
 
-test('v4.0.3 Playwright export compiles Re:Play YAML (including ifVisible & pressKey) into runnable .spec.ts', () => {
+test('v4.1.0 Playwright export compiles Re:Play YAML (including ifVisible & pressKey) into runnable .spec.ts', () => {
   const parsed = Core.parseYamlDocument(Core.PRESETS.recollector_bridge.yaml, jsyaml);
   const res = Core.exportToPlaywright(parsed);
   assert.strictEqual(res.ok, true);
@@ -393,7 +393,7 @@ test('v4.0.3 Playwright export compiles Re:Play YAML (including ifVisible & pres
   assert.ok(res.code.includes("await expect("));
 });
 
-test('v4.0.3 Visual HTML Trace Report renders timeline bars, HEALED badges & escapes XSS', () => {
+test('v4.1.0 Visual HTML Trace Report renders timeline bars, HEALED badges & escapes XSS', () => {
   const html = Core.buildTraceHtmlReport({
     status: 'completed',
     durationMs: 420,
@@ -410,13 +410,31 @@ test('v4.0.3 Visual HTML Trace Report renders timeline bars, HEALED badges & esc
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
 });
 
-test('v4.0.3 manifest & background include alarms scheduler, webhook delivery & selfHealElement', () => {
+test('v4.1.0 manifest & background include alarms scheduler, webhook delivery & selfHealElement', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   assert.ok(manifest.permissions.includes('alarms'), 'Missing alarms permission');
   assert.ok(bg.includes('chrome.alarms?.onAlarm?.addListener'), 'Missing alarm listener');
   assert.ok(bg.includes('sendWebhookIfConfigured'), 'Missing webhook delivery');
   assert.ok(bg.includes('function selfHealElement('), 'Missing self-healing locator engine');
+});
+
+
+test('v4.1.0 expandable & popup recorder auto-inserts waitForVisible + retry: 1 and detects [aria-expanded]/[data-state]', () => {
+  const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+  assert.ok(bg.includes('[aria-expanded], [aria-haspopup], [data-state]'), 'Missing expandable attributes in recorder closest()');
+  const events = [
+    { type: 'click', name: '', css: 'div[aria-expanded="false"]', xpath: '//div[1]', isTrigger: true, inPopup: false },
+    { type: 'click', name: '', css: '[role="dialog"] button.confirm', xpath: '//button[2]', isTrigger: false, inPopup: true }
+  ];
+  const yamlOut = Core.buildRecordedYaml(events, 'https://example.com/');
+  assert.ok(yamlOut.includes('- waitForVisible:'), 'Missing auto-inserted waitForVisible before popup click');
+  assert.ok(yamlOut.includes('retry: 1'), 'Missing retry: 1 on popup click');
+  const parsed = Core.parseYamlDocument(yamlOut, jsyaml);
+  assert.strictEqual(parsed.ok, true);
+  const norm = Core.normalizeActions(parsed);
+  assert.strictEqual(norm.ok, true);
+  assert.ok(norm.steps.some((s) => s.type === 'waitForVisible'));
 });
 
 console.log(`\nResult: ${passed} passed, ${failed} failed.`);
