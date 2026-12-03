@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.1.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.2.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -87,13 +87,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.1.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.2.0' });
   });
   return true;
 });
 
 
-// --- v4.1.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.2.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -1056,7 +1056,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.1.0: Self-Healing Semantic Locator Fallback ---
+  // --- v4.2.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -1137,7 +1137,10 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     let bestScore = 0;
     let bestReason = '';
 
+    const DESTRUCTIVE_RE = /\b(delete|remove|destroy|erase|drop|hapus|logout|log out|sign out|keluar|pay|bayar|checkout|purchase|transfer|unsubscribe)\b/i;
+
     for (const el of candidates) {
+      if (!isElementVisible(el)) continue;
       const fields = [
         { k: 'aria-label', v: (el.getAttribute?.('aria-label') || '').toLowerCase(), w: 60 },
         { k: 'name', v: (el.getAttribute?.('name') || '').toLowerCase(), w: 55 },
@@ -1146,12 +1149,18 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
         { k: 'text', v: (el.innerText || el.textContent || '').trim().toLowerCase(), w: 45 },
         { k: 'id', v: (el.id || '').toLowerCase().replace(/[-_]+/g, ' '), w: 40 }
       ];
+      const combinedLabel = fields.map((f) => f.v).join(' ');
+      const isDestructive = DESTRUCTIVE_RE.test(combinedLabel);
+
       for (const hint of hints) {
         for (const f of fields) {
           if (!f.v) continue;
           let score = 0;
-          if (f.v === hint) score = f.w + 25;
-          else if (f.v.includes(hint) || hint.includes(f.v)) score = f.w;
+          if (f.v === hint) {
+            score = f.w + 25;
+          } else if (!isDestructive && (f.v.includes(hint) || hint.includes(f.v))) {
+            score = f.w;
+          }
           if (score > bestScore) {
             bestScore = score;
             bestEl = el;
@@ -1450,26 +1459,38 @@ function injectSmartRecorder() {
     });
   }
 
+  const lastEmittedInput = new WeakMap();
+
+  function flushPendingInput(el) {
+    if (!el || el.nodeType !== 1) return;
+    const tag = el.tagName;
+    if (tag !== 'INPUT' && tag !== 'TEXTAREA') return;
+    const inputType = (el.type || 'text').toLowerCase();
+    if (inputType === 'checkbox' || inputType === 'radio' || inputType === 'submit' || inputType === 'button') return;
+    if (lastEmittedInput.get(el) === el.value) return;
+    lastEmittedInput.set(el, el.value);
+    const inPopup = Boolean(el.closest?.('[role="dialog"], [role="alertdialog"], dialog[open], details[open], [data-state="open"]'));
+    emit({ type: 'type', inputType, name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value, inPopup });
+  }
+
   function onChange(e) {
     const el = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
     if (!el || el.nodeType !== 1) return;
-    const tag = el.tagName;
-    if (tag === 'SELECT') {
+    if (el.tagName === 'SELECT') {
       const inPopup = Boolean(el.closest?.('[role="dialog"], [role="alertdialog"], dialog[open], details[open], [data-state="open"]'));
       emit({ type: 'select', name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value, inPopup });
       return;
     }
-    if (tag === 'INPUT' || tag === 'TEXTAREA') {
-      const inputType = (el.type || 'text').toLowerCase();
-      if (inputType === 'checkbox' || inputType === 'radio' || inputType === 'submit' || inputType === 'button') return;
-      const inPopup = Boolean(el.closest?.('[role="dialog"], [role="alertdialog"], dialog[open], details[open], [data-state="open"]'));
-      emit({ type: 'type', inputType, name: el.getAttribute('name') || '', css: buildCss(el), xpath: buildXPath(el), value: el.value, inPopup });
-    }
+    flushPendingInput(el);
   }
 
   function onKeyDown(e) {
-    if (e.key === 'Escape' || (e.key === 'Enter' && e.target?.tagName === 'INPUT')) {
-      emit({ type: 'pressKey', key: e.key });
+    const el = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+    if (e.key === 'Enter' && el?.tagName === 'INPUT') {
+      flushPendingInput(el);
+      emit({ type: 'pressKey', key: 'Enter' });
+    } else if (e.key === 'Escape') {
+      emit({ type: 'pressKey', key: 'Escape' });
     }
   }
 

@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.1.0 — Real DOM Integration Test Suite
+ * Re:Play v4.2.0 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.1.0 DOM Integration Test Suite ===');
+console.log('=== Re:Play v4.2.0 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();
@@ -250,6 +250,21 @@ test('Self-healing skips unstable React :r1: IDs and emits valid selector instea
   assert.strictEqual(res.healed, true);
   assert.ok(!res.healedCss.includes(':r1:'), `Leaked unstable React ID: ${res.healedCss}`);
   assert.strictEqual(res.healedCss, 'button[aria-label="Open Menu"]');
+});
+
+
+test('Self-healing ignores hidden (display:none) elements & blocks partial match on destructive buttons', () => {
+  const { exec, els } = createSandbox();
+  els.hiddenEl.setAttribute('aria-label', 'Open Menu');
+  const res = exec('click', { locators: [{ CSS: '.broken-btn' }], _refName: 'Open Menu' });
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.healedCss, '#open-menu');
+
+  // Destructive button partial match must be blocked
+  els.radixBtnEl.innerText = 'Delete Account';
+  els.radixBtnEl.textContent = 'Delete Account';
+  const dangerRes = exec('click', { locators: [{ CSS: '.missing-del' }], _refName: 'Delete' });
+  assert.strictEqual(dangerRes.ok, false, 'Destructive partial-match self-heal should be blocked!');
 });
 
 console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);

@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.1.0 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
+ * Re:Play v4.2.0 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
  * Supports Re:Collector v3.3.0 (Name/CSS/XPath, Captured Flows, ARIA Snapshot `refs:`),
  * Control Flow (`ifVisible`, `ifExists`, `continueOnError`, `storeVar`, `waitForNetworkIdle`),
  * Data-Driven CSV/JSON Batch Loops, and Auto-Retry metadata.
@@ -415,14 +415,19 @@
     if (row.some((c) => c.trim() !== '')) rows.push(row);
     if (rows.length < 2) return [];
 
-    const headers = rows[0].map((h) => h.trim()).filter(Boolean);
-    if (headers.length === 0) return [];
+    const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+    const rawHeaders = rows[0].map((h) => h.trim());
+    const validCols = [];
+    for (let c = 0; c < rawHeaders.length; c++) {
+      if (rawHeaders[c] && !FORBIDDEN_KEYS.has(rawHeaders[c])) validCols.push({ idx: c, key: rawHeaders[c] });
+    }
+    if (validCols.length === 0) return [];
 
     const out = [];
     for (let r = 1; r < rows.length; r++) {
-      const obj = {};
-      for (let c = 0; c < headers.length; c++) {
-        obj[headers[c]] = (rows[r][c] ?? '').trim();
+      const obj = Object.create(null);
+      for (const col of validCols) {
+        obj[col.key] = (rows[r][col.idx] ?? '').trim();
       }
       out.push(obj);
     }
@@ -545,7 +550,10 @@
   }
 
   function escapeCsvCell(val) {
-    const s = String(val ?? '');
+    let s = String(val ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) {
+      s = `'${s}`;
+    }
     if (/[",\r\n]/.test(s)) {
       return `"${s.replace(/"/g, '""')}"`;
     }
@@ -780,7 +788,7 @@ scenarios:
 
 
 
-  // --- v4.1.0: Export Re:Play YAML to Playwright (.spec.ts) ---
+  // --- v4.2.0: Export Re:Play YAML to Playwright (.spec.ts) ---
   function locatorToPlaywright(locators) {
     if (!Array.isArray(locators) || locators.length === 0) return "page.locator('body')";
     const first = locators[0];
@@ -792,7 +800,26 @@ scenarios:
     return "page.locator('body')";
   }
 
-  function stepToPlaywrightLines(step, indent = '  ') {
+  const JS_RESERVED = new Set([
+    'await','break','case','catch','class','const','continue','debugger','default','delete','do','else',
+    'enum','export','extends','false','finally','for','function','if','implements','import','in','instanceof',
+    'interface','let','new','null','package','private','protected','public','return','static','super','switch',
+    'this','throw','true','try','typeof','var','void','while','with','yield','page','test','expect'
+  ]);
+
+  function allocatePwVar(rawName, usedVars) {
+    let base = String(rawName || 'extracted').replace(/[^A-Za-z0-9_$]/g, '_');
+    if (!base || /^[0-9]/.test(base) || JS_RESERVED.has(base)) base = `var_${base}`;
+    let candidate = base;
+    let n = 2;
+    while (usedVars.has(candidate)) {
+      candidate = `${base}_${n++}`;
+    }
+    usedVars.add(candidate);
+    return candidate;
+  }
+
+  function stepToPlaywrightLines(step, indent = '  ', usedVars = new Set()) {
     const { type, param } = step;
     const locs = Array.isArray(param?.locators) ? param.locators : (typeof param === 'string' ? [{ CSS: param }] : []);
     const locExpr = locatorToPlaywright(locs);
@@ -844,19 +871,19 @@ scenarios:
       const expected = typeof param === 'string' ? param : (param?.expected || '');
       lines.push(`${indent}await expect(page).toHaveURL(new RegExp(${JSON.stringify(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))}));`);
     } else if (type === 'extractText') {
-      const varName = String(param?.saveAs || param?.key || 'extracted').replace(/[^A-Za-z0-9_]/g, '_');
+      const varName = allocatePwVar(param?.saveAs || param?.key || 'extracted', usedVars);
       lines.push(`${indent}const ${varName} = (await ${locExpr}.innerText()).trim();`);
       lines.push(`${indent}console.log(${JSON.stringify(varName + ':')}, ${varName});`);
     } else if (type === 'storeVar') {
-      const varName = String(param?.name || 'v').replace(/[^A-Za-z0-9_]/g, '_');
+      const varName = allocatePwVar(param?.name || 'v', usedVars);
       lines.push(`${indent}const ${varName} = ${JSON.stringify(String(param?.value ?? ''))};`);
     } else if (type === 'ifVisible' || type === 'ifExists') {
       const checkExpr = type === 'ifVisible' ? `await ${locExpr}.isVisible()` : `(await ${locExpr}.count()) > 0`;
       lines.push(`${indent}if (${checkExpr}) {`);
-      for (const sub of param?.then || []) lines.push(...stepToPlaywrightLines(sub, indent + '  '));
+      for (const sub of param?.then || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars));
       if (Array.isArray(param?.else) && param.else.length > 0) {
         lines.push(`${indent}} else {`);
-        for (const sub of param.else) lines.push(...stepToPlaywrightLines(sub, indent + '  '));
+        for (const sub of param.else) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars));
       }
       lines.push(`${indent}}`);
     } else if (type === 'highlight') {
@@ -876,17 +903,18 @@ scenarios:
     const out = [
       `import { test, expect } from '@playwright/test';`,
       '',
-      `// Generated by Re:Play v4.1.0`,
+      `// Generated by Re:Play v4.2.0`,
       `test(${JSON.stringify(title)}, async ({ page }) => {`
     ];
+    const usedVars = new Set();
     for (const step of norm.steps) {
-      out.push(...stepToPlaywrightLines(step, '  '));
+      out.push(...stepToPlaywrightLines(step, '  ', usedVars));
     }
     out.push('});', '');
     return { ok: true, code: out.join('\n'), stepCount: norm.steps.length };
   }
 
-  // --- v4.1.0: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
+  // --- v4.2.0: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
