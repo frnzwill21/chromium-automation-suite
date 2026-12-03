@@ -295,8 +295,11 @@ test('INTENSIVE 6: probeInteractiveStates adversarial safety denylist & resilien
     }
 });
 
-test('INTENSIVE 7: Real benchmark verification across all 6 offline-site pages (font pruning + external link audit)', () => {
+test('INTENSIVE 7: Real benchmark verification across all 6 offline-site pages (font pruning + external link audit)', (t) => {
     const rawDir = path.join(extractorDir, 'offline-site', 'raw-extension');
+    if (!fs.existsSync(path.join(rawDir, 'beranda.html'))) {
+        return t.skip('Optional local offline-site benchmark folder not present');
+    }
     const files = ['beranda.html', 'mengenal_sekolah.html', 'visi_misi.html', 'struktur_organisasi.html', 'rombel.html', 'prestasi.html'];
     let totalSavedBytes = 0;
     let totalFontsPruned = 0;
@@ -318,8 +321,11 @@ test('INTENSIVE 7: Real benchmark verification across all 6 offline-site pages (
 });
 
 
-test('INTENSIVE 8 (v2.8): Shared assets/ folder deduplicates real 6-page offline-site bundle and slashes ZIP size', async () => {
+test('INTENSIVE 8 (v2.8): Shared assets/ folder deduplicates real 6-page offline-site bundle and slashes ZIP size', async (t) => {
     const rawDir = path.join(extractorDir, 'offline-site', 'raw-extension');
+    if (!fs.existsSync(path.join(rawDir, 'beranda.html'))) {
+        return t.skip('Optional local offline-site benchmark folder not present');
+    }
     const pages = {
         'https://smpn43bandung.netlify.app/': fs.readFileSync(path.join(rawDir, 'beranda.html'), 'utf8'),
         'https://smpn43bandung.netlify.app/mengenal_sekolah': fs.readFileSync(path.join(rawDir, 'mengenal_sekolah.html'), 'utf8'),
