@@ -703,6 +703,7 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     const auditPills = document.getElementById('auditPills');
     const failedUrlsBox = document.getElementById('failedUrlsBox');
     const copyYamlFlowBtn = document.getElementById('copyYamlFlowBtn');
+    const sendToRePlayBtn = document.getElementById('sendToRePlayBtn');
     let activeAbortController = null;
     let activeHostname = null;
     let lastCapturedYaml = '';
@@ -956,9 +957,11 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
         if (copyYamlFlowBtn && withSelectors.length > 0) {
             lastCapturedYaml = buildYamlAutomatorScenario(audit.pageUrl, withSelectors);
             copyYamlFlowBtn.style.display = 'block';
+            if (sendToRePlayBtn) sendToRePlayBtn.style.display = 'block';
         } else if (copyYamlFlowBtn) {
             lastCapturedYaml = '';
             copyYamlFlowBtn.style.display = 'none';
+            if (sendToRePlayBtn) sendToRePlayBtn.style.display = 'none';
         }
         auditCard.style.display = 'block';
     }
@@ -972,6 +975,38 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
             setStatus('Failed to copy YAML workflow.', 'error');
         }
     });
+
+    const REPLAY_EXT_ID_KEY = 'recollector_replay_ext_id';
+    sendToRePlayBtn?.addEventListener('click', async () => {
+        if (!lastCapturedYaml) return;
+        const stored = await new Promise((resolve) => {
+            if (!chrome.storage?.local) return resolve({});
+            chrome.storage.local.get([REPLAY_EXT_ID_KEY], (r) => resolve(r || {}));
+        });
+        let replayId = (stored[REPLAY_EXT_ID_KEY] || '').trim();
+        if (!replayId) {
+            replayId = (window.prompt('Paste your Re:Play Extension ID (click the "ID" button in Re:Play header):') || '').trim();
+            if (!replayId) return;
+            chrome.storage?.local?.set?.({ [REPLAY_EXT_ID_KEY]: replayId });
+        }
+        try {
+            chrome.runtime.sendMessage(
+                replayId,
+                { type: 'RECOLLECTOR_HANDOFF', payloadType: 'scenario', data: lastCapturedYaml },
+                (resp) => {
+                    if (chrome.runtime.lastError || !resp?.ok) {
+                        setStatus('Could not reach Re:Play ID (check ID or use Copy YAML).', 'error');
+                        chrome.storage?.local?.remove?.(REPLAY_EXT_ID_KEY);
+                    } else {
+                        setStatus(`Sent captured flow directly to Re:Play v${resp.version || ''}!`, 'success');
+                    }
+                }
+            );
+        } catch (err) {
+            setStatus(`Re:Play handoff error: ${err.message}`, 'error');
+        }
+    });
+
 
     resetPresetBtn?.addEventListener('click', () => {
         applySavedOptions({ ...DEFAULT_OFFLINE_OPTIONS, customRoutesText: '', sharedAssetsFolder: true });
