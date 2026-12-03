@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.2.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.2.1 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -87,13 +87,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.2.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.2.1' });
   });
   return true;
 });
 
 
-// --- v4.2.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.2.1: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -116,15 +116,20 @@ async function sendWebhookIfConfigured(webhookUrl, payload) {
     sendLog(`Webhook skipped: URL must be https:// (got ${trimmed})`, 'warn');
     return;
   }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
   try {
     const resp = await fetch(trimmed, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      signal: ctrl.signal
     });
     sendLog(`Webhook delivered (${resp.status}) → ${trimmed}`, resp.ok ? 'success' : 'warn');
   } catch (err) {
-    sendLog(`Webhook failed: ${err.message}`, 'error');
+    sendLog(`Webhook failed: ${err.name === 'AbortError' ? 'timed out (10s)' : err.message}`, 'error');
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -1056,7 +1061,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.2.0: Self-Healing Semantic Locator Fallback ---
+  // --- v4.2.1: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));

@@ -19,7 +19,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.2.0 Automated Test Suite ===');
+console.log('=== Re:Play v4.2.1 Automated Test Suite ===');
 
 // 1. Re:Collector Compatibility Tests
 test('Re:Collector Captured Interactive Flow parses cleanly (go + pauseFor + click + pressKey Escape)', () => {
@@ -158,7 +158,7 @@ scenarios:
   assert.deepStrictEqual(norm.missingVars, ['PASSWORD']);
 });
 
-// 4. v4.2.0 Batch CSV/JSON Data-Driven Loops
+// 4. v4.2.1 Batch CSV/JSON Data-Driven Loops
 test('parseDatasetCsv handles RFC-4180 quoted commas, escaped quotes, BOM, and CRLF', () => {
   const csv = '\uFEFFNISN,NAMA,CATATAN\r\n001,"Budi, Santoso","Nilai ""A"""\r\n002,Siti,Lulus\r\n';
   const rows = Core.parseDatasetCsv(csv);
@@ -283,7 +283,7 @@ test('All built-in Re:Play presets parse and normalize with 0 unknown actions', 
   }
 });
 
-// 9. Static Architecture & Manifest Integrity Checks (v4.2.0)
+// 9. Static Architecture & Manifest Integrity Checks (v4.2.1)
 test('background.js contains allFrames iframe engine, captureVisibleTab, onMessageExternal, Shadow DOM & React/Radix hooks', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   assert.ok(bg.includes('allFrames: true'), 'Missing cross-frame iframe execution');
@@ -297,11 +297,11 @@ test('background.js contains allFrames iframe engine, captureVisibleTab, onMessa
   assert.ok(bg.includes('interruptibleSleep'), 'Missing instant abort sleep');
 });
 
-test('manifest.json is valid MV3 with Re:Play v4.2.0 branding, icons 16/48/128, commands & contextMenus', () => {
+test('manifest.json is valid MV3 with Re:Play v4.2.1 branding, icons 16/48/128, commands & contextMenus', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   assert.strictEqual(manifest.manifest_version, 3);
   assert.strictEqual(manifest.name, 'Re:Play');
-  assert.strictEqual(manifest.version, '4.2.0');
+  assert.strictEqual(manifest.version, '4.2.1');
   assert.ok(manifest.icons['16'] && manifest.icons['48'] && manifest.icons['128']);
   assert.ok(manifest.permissions.includes('contextMenus'));
   assert.ok(manifest.commands['open-sidepanel'] && manifest.commands['toggle-record']);
@@ -312,8 +312,8 @@ test('manifest.json is valid MV3 with Re:Play v4.2.0 branding, icons 16/48/128, 
 });
 
 
-// 10. v4.2.0 Control Flow (ifVisible/ifExists, continueOnError, storeVar, waitForNetworkIdle)
-test('v4.2.0 Control Flow parses ifVisible branches, continueOnError, storeVar & waitForNetworkIdle without false missingVar warnings', () => {
+// 10. v4.2.1 Control Flow (ifVisible/ifExists, continueOnError, storeVar, waitForNetworkIdle)
+test('v4.2.1 Control Flow parses ifVisible branches, continueOnError, storeVar & waitForNetworkIdle without false missingVar warnings', () => {
   const cfYaml = `
 scenarios:
   control_flow_test:
@@ -355,7 +355,7 @@ scenarios:
 });
 
 
-test('v4.2.0 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSessionVars & editor white-space: pre', () => {
+test('v4.2.1 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSessionVars & editor white-space: pre', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '../panel.css'), 'utf8');
   assert.ok(bg.includes('async function runNavigationAndWait('), 'Missing race-free runNavigationAndWait');
@@ -365,7 +365,7 @@ test('v4.2.0 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSes
 });
 
 
-test('v4.2.0 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, batch skip progress & scoped ifVisible', () => {
+test('v4.2.1 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, batch skip progress & scoped ifVisible', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
   assert.ok(bg.includes('Recorder re-attached after navigation'), 'Missing recorder auto-reattach on navigation');
@@ -375,7 +375,7 @@ test('v4.2.0 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, 
 });
 
 
-test('v4.2.0 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key auto-save dispatch', () => {
+test('v4.2.1 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key auto-save dispatch', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
   assert.ok(bg.includes('chrome.tabs?.onRemoved?.addListener'), 'Missing tabs.onRemoved recording cleanup');
@@ -383,7 +383,7 @@ test('v4.2.0 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key aut
 });
 
 
-test('v4.2.0 Playwright export compiles Re:Play YAML (including ifVisible & pressKey) into runnable .spec.ts', () => {
+test('v4.2.1 Playwright export compiles Re:Play YAML (including ifVisible & pressKey) into runnable .spec.ts', () => {
   const parsed = Core.parseYamlDocument(Core.PRESETS.recollector_bridge.yaml, jsyaml);
   const res = Core.exportToPlaywright(parsed);
   assert.strictEqual(res.ok, true);
@@ -393,7 +393,7 @@ test('v4.2.0 Playwright export compiles Re:Play YAML (including ifVisible & pres
   assert.ok(res.code.includes("await expect("));
 });
 
-test('v4.2.0 Visual HTML Trace Report renders timeline bars, HEALED badges & escapes XSS', () => {
+test('v4.2.1 Visual HTML Trace Report renders timeline bars, HEALED badges & escapes XSS', () => {
   const html = Core.buildTraceHtmlReport({
     status: 'completed',
     durationMs: 420,
@@ -410,7 +410,7 @@ test('v4.2.0 Visual HTML Trace Report renders timeline bars, HEALED badges & esc
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
 });
 
-test('v4.2.0 manifest & background include alarms scheduler, webhook delivery & selfHealElement', () => {
+test('v4.2.1 manifest & background include alarms scheduler, webhook delivery & selfHealElement', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   assert.ok(manifest.permissions.includes('alarms'), 'Missing alarms permission');
@@ -420,7 +420,7 @@ test('v4.2.0 manifest & background include alarms scheduler, webhook delivery & 
 });
 
 
-test('v4.2.0 expandable & popup recorder auto-inserts waitForVisible + retry: 1 and detects [aria-expanded]/[data-state]', () => {
+test('v4.2.1 expandable & popup recorder auto-inserts waitForVisible + retry: 1 and detects [aria-expanded]/[data-state]', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   assert.ok(bg.includes('[aria-expanded], [aria-haspopup], [data-state]'), 'Missing expandable attributes in recorder closest()');
   const events = [
@@ -438,7 +438,7 @@ test('v4.2.0 expandable & popup recorder auto-inserts waitForVisible + retry: 1 
 });
 
 
-test('v4.2.0 red-team hardening: Playwright unique/safe identifiers, CSV prototype denylist & formula neutralization', () => {
+test('v4.2.1 red-team hardening: Playwright unique/safe identifiers, CSV prototype denylist & formula neutralization', () => {
   // 1. Duplicate saveAs + reserved keyword + leading digit
   const yaml = `
 scenarios:
@@ -462,6 +462,29 @@ scenarios:
   // 3. CSV formula injection neutralized
   const csv = Core.formatExtractedCsv([{ row: 1, key: 'c', value: '=HYPERLINK("http://x","y")', step: 1 }]);
   assert.ok(csv.includes('"\'=HYPERLINK'));
+});
+
+
+test('v4.2.1 red-team ronde 2: JSON prototype denylist, Playwright dynamic template vars & webhook AbortController timeout', () => {
+  const evilJson = '[{"__proto__":{"p":1},"constructor":"bad","prototype":"bad","URL":"https://example.com"}]';
+  const ds = Core.parseDatasetInput(evilJson, 'evil.json');
+  assert.strictEqual(ds.ok, true);
+  assert.deepStrictEqual(ds.columns, ['URL']);
+
+  const chainYaml = `
+scenarios:
+  chain:
+    requests:
+      - actions:
+          - extractText: { locators: [{ CSS: "h1" }], saveAs: "heading" }
+          - assertText: { locators: [{ CSS: ".echo" }], expected: "\${heading}" }
+`;
+  const pw = Core.exportToPlaywright(Core.parseYamlDocument(chainYaml, jsyaml));
+  assert.strictEqual(pw.ok, true);
+  assert.ok(pw.code.includes('toContainText(`${heading}`)'), `Expected dynamic template literal, got:\n${pw.code}`);
+
+  const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
+  assert.ok(bg.includes('signal: ctrl.signal'), 'Missing AbortController timeout on webhook fetch');
 });
 
 console.log(`\nResult: ${passed} passed, ${failed} failed.`);

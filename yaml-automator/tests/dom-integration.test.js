@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.2.0 — Real DOM Integration Test Suite
+ * Re:Play v4.2.1 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.2.0 DOM Integration Test Suite ===');
+console.log('=== Re:Play v4.2.1 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();

@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.2.0 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
+ * Re:Play v4.2.1 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
  * Supports Re:Collector v3.3.0 (Name/CSS/XPath, Captured Flows, ARIA Snapshot `refs:`),
  * Control Flow (`ifVisible`, `ifExists`, `continueOnError`, `storeVar`, `waitForNetworkIdle`),
  * Data-Driven CSV/JSON Batch Loops, and Auto-Retry metadata.
@@ -442,11 +442,19 @@
       try {
         const parsed = JSON.parse(text);
         const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.rows) ? parsed.rows : [parsed]);
-        const validRows = arr.filter((r) => r && typeof r === 'object' && !Array.isArray(r));
-        if (validRows.length === 0) return { ok: false, error: 'JSON dataset must contain an array of objects.', rows: [], columns: [] };
+        const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+        const rawValid = arr.filter((r) => r && typeof r === 'object' && !Array.isArray(r));
+        if (rawValid.length === 0) return { ok: false, error: 'JSON dataset must contain an array of objects.', rows: [], columns: [] };
+        const validRows = rawValid.map((r) => {
+          const clean = Object.create(null);
+          for (const [k, v] of Object.entries(r)) {
+            if (!FORBIDDEN_KEYS.has(k)) clean[k] = v;
+          }
+          return clean;
+        });
         const columns = [...new Set(validRows.flatMap((r) => Object.keys(r)))];
-      
-  return { ok: true, rows: validRows, columns };
+        if (columns.length === 0) return { ok: false, error: 'JSON dataset has no valid columns.', rows: [], columns: [] };
+        return { ok: true, rows: validRows, columns };
       } catch (e) {
       
   return { ok: false, error: `Invalid JSON dataset: ${e.message}`, rows: [], columns: [] };
@@ -788,7 +796,7 @@ scenarios:
 
 
 
-  // --- v4.2.0: Export Re:Play YAML to Playwright (.spec.ts) ---
+  // --- v4.2.1: Export Re:Play YAML to Playwright (.spec.ts) ---
   function locatorToPlaywright(locators) {
     if (!Array.isArray(locators) || locators.length === 0) return "page.locator('body')";
     const first = locators[0];
@@ -807,8 +815,9 @@ scenarios:
     'this','throw','true','try','typeof','var','void','while','with','yield','page','test','expect'
   ]);
 
-  function allocatePwVar(rawName, usedVars) {
-    let base = String(rawName || 'extracted').replace(/[^A-Za-z0-9_$]/g, '_');
+  function allocatePwVar(rawName, usedVars, varMap) {
+    const origKey = String(rawName || 'extracted');
+    let base = origKey.replace(/[^A-Za-z0-9_$]/g, '_');
     if (!base || /^[0-9]/.test(base) || JS_RESERVED.has(base)) base = `var_${base}`;
     let candidate = base;
     let n = 2;
@@ -816,10 +825,28 @@ scenarios:
       candidate = `${base}_${n++}`;
     }
     usedVars.add(candidate);
+    if (varMap) varMap.set(origKey, candidate);
     return candidate;
   }
 
-  function stepToPlaywrightLines(step, indent = '  ', usedVars = new Set()) {
+  function pwStringExpr(rawVal, varMap) {
+    const s = String(rawVal ?? '');
+    if (!varMap || varMap.size === 0 || !s.includes('${')) return JSON.stringify(s);
+    let hasKnownRef = false;
+    const escaped = s
+      .replace(/\\/g, '\\\\')
+      .replace(/`/g, '\\`')
+      .replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (m, k) => {
+        if (varMap.has(k)) {
+          hasKnownRef = true;
+          return `\${${varMap.get(k)}}`;
+        }
+        return `\\${m}`;
+      });
+    return hasKnownRef ? `\`${escaped}\`` : JSON.stringify(s);
+  }
+
+  function stepToPlaywrightLines(step, indent = '  ', usedVars = new Set(), varMap = new Map()) {
     const { type, param } = step;
     const locs = Array.isArray(param?.locators) ? param.locators : (typeof param === 'string' ? [{ CSS: param }] : []);
     const locExpr = locatorToPlaywright(locs);
@@ -827,7 +854,7 @@ scenarios:
 
     if (type === 'go') {
       const url = typeof param === 'string' ? param : (param?.url || '');
-      lines.push(`${indent}await page.goto(${JSON.stringify(url)}, { waitUntil: 'load' });`);
+      lines.push(`${indent}await page.goto(${pwStringExpr(url, varMap)}, { waitUntil: 'load' });`);
     } else if (type === 'reload') {
       lines.push(`${indent}await page.reload();`);
     } else if (type === 'goBack') {
@@ -843,7 +870,7 @@ scenarios:
     } else if (type === 'click') {
       lines.push(`${indent}await ${locExpr}.click();`);
     } else if (type === 'type') {
-      lines.push(`${indent}await ${locExpr}.fill(${JSON.stringify(String(param?.text ?? param?.value ?? ''))});`);
+      lines.push(`${indent}await ${locExpr}.fill(${pwStringExpr(param?.text ?? param?.value ?? '', varMap)});`);
     } else if (type === 'clear') {
       lines.push(`${indent}await ${locExpr}.clear();`);
     } else if (type === 'select') {
@@ -866,24 +893,24 @@ scenarios:
     } else if (type === 'assertVisible') {
       lines.push(`${indent}await expect(${locExpr}).toBeVisible();`);
     } else if (type === 'assertText') {
-      lines.push(`${indent}await expect(${locExpr}).toContainText(${JSON.stringify(String(param?.expected ?? param?.text ?? ''))});`);
+      lines.push(`${indent}await expect(${locExpr}).toContainText(${pwStringExpr(param?.expected ?? param?.text ?? '', varMap)});`);
     } else if (type === 'assertUrl') {
       const expected = typeof param === 'string' ? param : (param?.expected || '');
       lines.push(`${indent}await expect(page).toHaveURL(new RegExp(${JSON.stringify(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))}));`);
     } else if (type === 'extractText') {
-      const varName = allocatePwVar(param?.saveAs || param?.key || 'extracted', usedVars);
+      const varName = allocatePwVar(param?.saveAs || param?.key || 'extracted', usedVars, varMap);
       lines.push(`${indent}const ${varName} = (await ${locExpr}.innerText()).trim();`);
       lines.push(`${indent}console.log(${JSON.stringify(varName + ':')}, ${varName});`);
     } else if (type === 'storeVar') {
-      const varName = allocatePwVar(param?.name || 'v', usedVars);
+      const varName = allocatePwVar(param?.name || 'v', usedVars, varMap);
       lines.push(`${indent}const ${varName} = ${JSON.stringify(String(param?.value ?? ''))};`);
     } else if (type === 'ifVisible' || type === 'ifExists') {
       const checkExpr = type === 'ifVisible' ? `await ${locExpr}.isVisible()` : `(await ${locExpr}.count()) > 0`;
       lines.push(`${indent}if (${checkExpr}) {`);
-      for (const sub of param?.then || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars));
+      for (const sub of param?.then || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
       if (Array.isArray(param?.else) && param.else.length > 0) {
         lines.push(`${indent}} else {`);
-        for (const sub of param.else) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars));
+        for (const sub of param.else) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
       }
       lines.push(`${indent}}`);
     } else if (type === 'highlight') {
@@ -903,18 +930,19 @@ scenarios:
     const out = [
       `import { test, expect } from '@playwright/test';`,
       '',
-      `// Generated by Re:Play v4.2.0`,
+      `// Generated by Re:Play v4.2.1`,
       `test(${JSON.stringify(title)}, async ({ page }) => {`
     ];
     const usedVars = new Set();
+    const varMap = new Map();
     for (const step of norm.steps) {
-      out.push(...stepToPlaywrightLines(step, '  ', usedVars));
+      out.push(...stepToPlaywrightLines(step, '  ', usedVars, varMap));
     }
     out.push('});', '');
     return { ok: true, code: out.join('\n'), stepCount: norm.steps.length };
   }
 
-  // --- v4.2.0: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
+  // --- v4.2.1: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
