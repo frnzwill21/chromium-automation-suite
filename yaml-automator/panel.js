@@ -28,6 +28,8 @@
   const progressFill = $('progressFill');
   const toastEl = $('toast');
   const presetSelect = $('presetSelect');
+  const insertStepSelect = $('insertStepSelect');
+  const datasetSummaryBadge = $('datasetSummaryBadge');
   const scenarioSelect = $('scenarioSelect');
   const btnValidate = $('btnValidate');
   const btnSaveYaml = $('btnSaveYaml');
@@ -135,10 +137,12 @@
       datasetPill.textContent = `${datasetRows.length} row${datasetRows.length === 1 ? '' : 's'}`;
       datasetPill.classList.remove('hidden');
       datasetMeta.textContent = `${datasetRows.length} rows • cols: ${datasetCols.join(', ')}`;
+      if (datasetSummaryBadge) datasetSummaryBadge.textContent = `${datasetRows.length} rows`;
       btnClearDataset.style.display = 'inline-flex';
     } else {
       datasetPill.classList.add('hidden');
       datasetMeta.textContent = 'No batch dataset loaded (single run mode).';
+      if (datasetSummaryBadge) datasetSummaryBadge.textContent = 'Single run';
       btnClearDataset.style.display = 'none';
     }
   }
@@ -427,9 +431,50 @@
     }
   });
 
+
+  function updateThemeIcon(theme) {
+    if (!btnTheme) return;
+    btnTheme.textContent = theme === 'dark' ? '☀' : '☾';
+    btnTheme.title = theme === 'dark' ? 'Switch to Daylight Paper (Light)' : 'Switch to Midnight Slate (Dark)';
+  }
+
+  const STEP_SNIPPETS = {
+    click: '          - click:\n              locators:\n                - CSS: "button"\n',
+    type: '          - type:\n              locators:\n                - Name: "field"\n              text: "value"\n',
+    waitForVisible: '          - waitForVisible:\n              locators:\n                - CSS: "[role=\'dialog\']"\n              timeout: 5000\n',
+    ifVisible: '          - ifVisible:\n              locators:\n                - CSS: ".popup"\n              then:\n                - click:\n                    locators: [{ CSS: ".popup .close" }]\n',
+    extractText: '          - extractText:\n              locators:\n                - CSS: "h1"\n              saveAs: "result"\n',
+    pressKey: '          - pressKey: "Escape"\n',
+    waitForNetworkIdle: '          - waitForNetworkIdle:\n              quietMs: 500\n              timeout: 8000\n'
+  };
+
+  insertStepSelect?.addEventListener('change', () => {
+    const key = insertStepSelect.value;
+    if (key && STEP_SNIPPETS[key]) {
+      const pos = yamlEditor.selectionStart ?? yamlEditor.value.length;
+      const prefix = pos > 0 && yamlEditor.value[pos - 1] !== '\n' ? '\n' : '';
+      yamlEditor.value = yamlEditor.value.slice(0, pos) + prefix + STEP_SNIPPETS[key] + yamlEditor.value.slice(pos);
+      yamlEditor.dispatchEvent(new Event('input', { bubbles: true }));
+      showToast(`Inserted "${key}" step at cursor.`);
+    }
+    insertStepSelect.value = '';
+  });
+
+  // In-panel keyboard shortcuts: Ctrl+Enter (Run), Ctrl+S (Save YAML)
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !btnRun.disabled) {
+      e.preventDefault();
+      btnRun.click();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      btnSaveYaml.click();
+    }
+  });
+
   btnTheme.addEventListener('click', () => {
     const next = document.body.dataset.theme === 'dark' ? 'light' : 'dark';
     document.body.dataset.theme = next;
+    updateThemeIcon(next);
     chrome.storage?.local?.set?.({ [STORAGE_KEYS.THEME]: next });
   });
 
@@ -883,7 +928,9 @@
       chrome.storage.local.get(Object.values(STORAGE_KEYS), (res) => resolve(res || {}));
     });
 
-    document.body.dataset.theme = stored[STORAGE_KEYS.THEME] || 'dark';
+    const initTheme = stored[STORAGE_KEYS.THEME] || 'dark';
+    document.body.dataset.theme = initTheme;
+    updateThemeIcon(initTheme);
     yamlEditor.value = stored[STORAGE_KEYS.YAML] || Core.PRESETS.recollector_bridge.yaml;
     runtimeVars = stored[STORAGE_KEYS.VARS] || {};
     externalRefs = stored[STORAGE_KEYS.REFS] || {};

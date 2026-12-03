@@ -14,7 +14,7 @@
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v4.2.1</span>
+          <span class="version-pill">v4.3.0</span>
         </div>
       </div>
       <div class="header-actions">
@@ -42,7 +42,7 @@
     <div class="controls-grid">
       <button id="btnRun" class="btn btn-primary" title="Run all steps (or all loaded CSV/JSON batch rows)">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"></polygon></svg>
-        <span>Run</span>
+        <span>Run</span><span class="kbd-hint">⌃↵</span>
       </button>
       <button id="btnStep" class="btn" title="Execute next single step (Step-by-Step)">Step</button>
       <button id="btnStop" class="btn btn-danger" disabled title="Abort active execution immediately">Stop</button>
@@ -87,19 +87,31 @@
 
     <!-- Tab 1: YAML Editor -->
     <section id="tab-editor" class="tab-panel active">
-      <div class="sub-toolbar">
+      <div class="toolbar-row">
         <select id="presetSelect" class="select-input" aria-label="Load Preset">
-          <option value="">Load Preset…</option>
-          <option value="recollector_bridge">Re:Collector Bridge (Refs + Name)</option>
+          <option value="">Preset…</option>
+          <option value="recollector_bridge">Re:Collector Bridge (Refs + Flow)</option>
           <option value="batch_scraper">Batch CSV/JSON Loop Scraper</option>
           <option value="form_login">Secure Form Login (Vars + Retry)</option>
           <option value="modal_harvest_replay">SPA Modal &amp; Escape Replay</option>
         </select>
-        <select id="scenarioSelect" class="select-input" aria-label="Select Scenario" style="max-width: 120px;">
-          <option value="__ALL__">All Scenarios</option>
+        <select id="scenarioSelect" class="select-input" aria-label="Select Scenario" style="max-width: 108px;">
+          <option value="__ALL__">All</option>
         </select>
+        <select id="insertStepSelect" class="select-input" aria-label="Insert Step Snippet" style="max-width: 92px;">
+          <option value="">+ Step</option>
+          <option value="click">click</option>
+          <option value="type">type</option>
+          <option value="waitForVisible">waitForVisible</option>
+          <option value="ifVisible">ifVisible</option>
+          <option value="extractText">extractText</option>
+          <option value="pressKey">pressKey</option>
+          <option value="waitForNetworkIdle">networkIdle</option>
+        </select>
+      </div>
+      <div class="toolbar-actions">
         <button id="btnValidate" class="btn btn-sm" title="Validate YAML syntax, actions & variables">Check</button>
-        <button id="btnSaveYaml" class="btn btn-sm" title="Download current YAML file">Save</button>
+        <button id="btnSaveYaml" class="btn btn-sm" title="Download current YAML file (Ctrl+S)">Save</button>
         <button id="btnLoadYaml" class="btn btn-sm" title="Load .yaml file from disk">Open</button>
         <button id="btnExportPw" class="btn btn-sm btn-bridge" title="Export scenario to Playwright TypeScript (.spec.ts)">→ PW</button>
         <input id="fileInput" type="file" accept=".yaml,.yml,.txt" style="display:none" />
@@ -129,7 +141,7 @@
         <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
       </div>
       <div id="logBox" class="log-box">
-        <div class="log-line info">Re:Play v4.0 ready (Control Flow + Network Idle + iframe + Shadow DOM + Batch Loop).</div>
+        <div class="log-line info">Re:Play v4.3 ready (Control Flow + Network Idle + iframe + Shadow DOM + Batch Loop).</div>
       </div>
     </section>
 
@@ -158,37 +170,42 @@
 
     <!-- Tab 4: Runtime Variables & Batch Dataset -->
     <section id="tab-vars" class="tab-panel">
-      <div class="dataset-card">
-        <div class="dataset-header">
-          <span class="dataset-title">Batch Dataset (CSV / JSON)</span>
-          <div style="display:flex;gap:4px;">
-            <button id="btnLoadDataset" class="btn btn-sm">Upload CSV/JSON</button>
+      <details class="collapsible-card">
+        <summary>
+          <span class="summary-left"><span class="chevron">▸</span><span>Batch Dataset (CSV / JSON)</span></span>
+          <span id="datasetSummaryBadge" class="dataset-meta">Single run</span>
+        </summary>
+        <div class="collapsible-body">
+          <div style="display:flex;gap:5px;">
+            <button id="btnLoadDataset" class="btn btn-sm" style="flex:1;">Upload CSV / JSON</button>
             <button id="btnClearDataset" class="btn btn-sm btn-danger" style="display:none;">Clear</button>
           </div>
           <input id="datasetInput" type="file" accept=".csv,.json,.txt" style="display:none" />
+          <div id="datasetMeta" class="dataset-meta">No batch dataset loaded (single run mode).</div>
+          <label class="dataset-opt">
+            <input id="chkContinueRowErr" type="checkbox" checked />
+            <span>Continue to next batch row if a row fails</span>
+          </label>
         </div>
-        <div id="datasetMeta" class="dataset-meta">No batch dataset loaded (single run mode).</div>
-        <label class="dataset-opt">
-          <input id="chkContinueRowErr" type="checkbox" checked />
-          <span>Continue to next batch row if a row fails</span>
-        </label>
-      </div>
-      <div class="dataset-card">
-        <div class="dataset-header">
-          <span class="dataset-title">Schedule &amp; Webhook (v4.0)</span>
+      </details>
+      <details class="collapsible-card">
+        <summary>
+          <span class="summary-left"><span class="chevron">▸</span><span>Schedule &amp; Webhook</span></span>
           <span id="historyBadge" class="dataset-meta">0 runs</span>
+        </summary>
+        <div class="collapsible-body">
+          <div class="sched-grid">
+            <select id="schedInterval" class="select-input" aria-label="Schedule Interval">
+              <option value="15">Every 15 min</option>
+              <option value="30">Every 30 min</option>
+              <option value="60" selected>Every 1 hour</option>
+              <option value="1440">Every 24 hours</option>
+            </select>
+            <button id="btnToggleSched" class="btn btn-sm">Enable</button>
+          </div>
+          <input id="webhookInput" class="text-input" placeholder="Optional Webhook URL (https://…)" />
         </div>
-        <div class="sched-grid">
-          <select id="schedInterval" class="select-input" aria-label="Schedule Interval">
-            <option value="15">Every 15 min</option>
-            <option value="30">Every 30 min</option>
-            <option value="60" selected>Every 1 hour</option>
-            <option value="1440">Every 24 hours</option>
-          </select>
-          <button id="btnToggleSched" class="btn btn-sm">Enable</button>
-        </div>
-        <input id="webhookInput" class="text-input" placeholder="Optional Webhook URL (https://…)" />
-      </div>
+      </details>
       <div class="sub-toolbar">
         <button id="btnAddVar" class="btn btn-sm">+ Add Variable</button>
         <button id="btnSyncVars" class="btn btn-sm" title="Detect variables from YAML">Sync from YAML</button>

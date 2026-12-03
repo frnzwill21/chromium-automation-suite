@@ -770,3 +770,87 @@ html, body {
   gap: 5px;
   align-items: center;
 }
+
+/* v4.3.0: UI/UX Polish — Collapsible Drawers & 2-Tier Editor Toolbar */
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.toolbar-actions {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.collapsible-card {
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.collapsible-card > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  transition: background 0.15s ease;
+}
+
+.collapsible-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.collapsible-card > summary:hover {
+  background: var(--bg-hover);
+}
+
+.summary-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chevron {
+  display: inline-block;
+  font-size: 10px;
+  color: var(--text-muted);
+  transition: transform 0.18s ease;
+}
+
+.collapsible-card[open] .chevron {
+  transform: rotate(90deg);
+}
+
+.collapsible-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 9px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.kbd-hint {
+  font-size: 9.5px;
+  font-family: var(--font-mono);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  color: inherit;
+  opacity: 0.9;
+}
+
+@media (max-width: 340px) {
+  .kbd-hint { display: none; }
+}
