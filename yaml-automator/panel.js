@@ -149,7 +149,7 @@
       datasetMeta.textContent = 'No batch dataset loaded (single run mode).';
       if (datasetSummaryBadge) datasetSummaryBadge.textContent = 'Single run';
       btnClearDataset.style.display = 'none';
-      if (runRepeatInput) { runRepeatInput.disabled = false; runRepeatInput.title = 'Repeat entire scenario N times (when no CSV/JSON dataset is loaded)'; }
+      if (runRepeatInput) { runRepeatInput.disabled = false; runRepeatInput.title = 'Repeat count: 1 = once, N = N times, 0 = ∞ infinite loop until Stop'; }
     }
   }
 
@@ -242,7 +242,7 @@
       runtimeVars,
       externalRefs,
       dataset: datasetRows,
-      repeatCount: Math.max(1, Math.min(100, parseInt(runRepeatInput?.value, 10) || 1))
+      repeatCount: (() => { const v = parseInt(runRepeatInput?.value, 10); return v === 0 ? 1 : Math.max(1, Math.min(1000, v || 1)); })()
     });
     if (!expanded.ok) {
       showToast(expanded.error, 'err');
@@ -677,7 +677,8 @@
       type: 'START_AUTOMATION',
       runs: compiled.runs,
       tabId: activeTabId,
-      continueOnRowError: Boolean(chkContinueRowErr?.checked)
+      continueOnRowError: Boolean(chkContinueRowErr?.checked),
+      infiniteLoop: parseInt(runRepeatInput?.value, 10) === 0
     });
   });
 

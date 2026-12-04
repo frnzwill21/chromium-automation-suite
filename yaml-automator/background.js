@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.5.1 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.5.2 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -89,13 +89,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.5.1' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.5.2' });
   });
   return true;
 });
 
 
-// --- v4.5.1: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.5.2: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -185,7 +185,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const runs = Array.isArray(msg.runs) && msg.runs.length > 0
       ? msg.runs
       : [{ rowIndex: 0, steps: msg.actions || [] }];
-    runBatchAutomation(runs, msg.tabId, { continueOnRowError: Boolean(msg.continueOnRowError) });
+    runBatchAutomation(runs, msg.tabId, { continueOnRowError: Boolean(msg.continueOnRowError), infiniteLoop: Boolean(msg.infiniteLoop) });
     sendResponse({ status: 'started' });
     return true;
   }
@@ -398,6 +398,7 @@ async function runBatchAutomation(runs, tabId, opts = {}) {
   isAborted = false;
   const totalRuns = runs.length;
   const continueOnRowError = Boolean(opts.continueOnRowError);
+  const infiniteLoop = Boolean(opts.infiniteLoop);
   const grandTotal = runs.reduce((acc, r) => acc + (r.steps?.length || 0), 0);
   const runStartedAt = new Date().toISOString();
   const runStartMs = Date.now();
@@ -418,6 +419,10 @@ async function runBatchAutomation(runs, tabId, opts = {}) {
     const tab = await resolveTargetTab(tabId);
     const targetTabId = tab.id;
 
+    let cycleNum = 0;
+    do {
+      cycleNum++;
+      if (infiniteLoop) sendLog(`∞ Infinite Cycle #${cycleNum} (click Stop to end)...`, 'info');
     for (let rIdx = 0; rIdx < totalRuns; rIdx++) {
       const run = runs[rIdx];
       const steps = run.steps || [];
@@ -525,6 +530,16 @@ async function runBatchAutomation(runs, tabId, opts = {}) {
       if (rowFailed) failedRows++;
       else passedRows++;
     }
+    if (infiniteLoop && !isAborted) {
+      if (traceSteps.length > 2000) traceSteps.splice(0, traceSteps.length - 1000);
+      const ok = await interruptibleSleep(150);
+      if (!ok) {
+        sendLog(`Infinite loop stopped by user after ${cycleNum} cycle(s).`, 'warn');
+        broadcast({ type: 'AUTOMATION_DONE', status: 'aborted', completed: completedGlobal, total: grandTotal });
+        return;
+      }
+    }
+    } while (infiniteLoop && !isAborted);
 
     const summary = totalRuns > 1
       ? `Batch finished: ${passedRows} passed, ${failedRows} failed (${completedGlobal} steps).`
@@ -630,15 +645,17 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
 
   // Native Loops: repeat, whileVisible, forEach
   if (type === 'repeat') {
-    const times = Math.max(1, Math.min(500, Number(param?.times) || 1));
+    const rawT = Number(param?.times);
+    const isInf = rawT === 0;
+    const times = isInf ? Infinity : Math.max(1, Math.min(10000, rawT || 1));
     const body = Array.isArray(param?.actions) ? param.actions : [];
     const prevLoopIdx = sessionVars.loop_index;
-    sendLog(`${prefix} ×${times} (${body.length} step(s)/iter)`, 'info');
+    sendLog(`${prefix} ×${isInf ? '∞' : times} (${body.length} step(s)/iter)`, 'info');
     try {
       for (let iter = 1; iter <= times; iter++) {
         if (isAborted) throw new Error('Aborted');
         sessionVars.loop_index = String(iter);
-        sendLog(`  ↳ repeat iteration ${iter}/${times}`, 'info');
+        sendLog(`  ↳ repeat iteration ${iter}/${isInf ? '∞' : times}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
           const sub = body[bIdx];
@@ -658,7 +675,9 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
   if (type === 'whileVisible') {
     const tab = await chrome.tabs.get(tabId);
     assertScriptableUrl(tab?.url);
-    const maxIt = Math.max(1, Math.min(200, Number(param?.maxIterations) || 20));
+    const rawM = Number(param?.maxIterations);
+    const isInf = rawM === 0;
+    const maxIt = isInf ? Infinity : Math.max(1, Math.min(10000, rawM || 20));
     const body = Array.isArray(param?.actions) ? param.actions : [];
     const condOnly = { ...param };
     delete condOnly.actions;
@@ -674,7 +693,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
         if (!check.found || !check.visible) break;
         ran++;
         sessionVars.loop_index = String(iter);
-        sendLog(`  ↳ whileVisible iteration ${iter}/${maxIt}`, 'info');
+        sendLog(`  ↳ whileVisible iteration ${iter}/${isInf ? '∞' : maxIt}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
           const sub = body[bIdx];
@@ -1217,7 +1236,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.5.1: Self-Healing Semantic Locator Fallback ---
+  // --- v4.5.2: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));

@@ -14,7 +14,7 @@
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v4.5.1</span>
+          <span class="version-pill">v4.5.2</span>
         </div>
       </div>
       <div class="header-actions">
@@ -44,7 +44,7 @@
         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"></polygon></svg>
         <span>Run</span><span class="kbd-hint">⌃↵</span>
       </button>
-      <input id="runRepeatInput" class="repeat-input" type="number" min="1" max="100" value="1" title="Repeat entire scenario N times (when no CSV/JSON dataset is loaded)" aria-label="Repeat Count" />
+      <input id="runRepeatInput" class="repeat-input" type="number" min="0" max="1000" value="1" title="Repeat count: 1 = once, N = N times, 0 = ∞ infinite loop until Stop" aria-label="Repeat Count" />
       <button id="btnStep" class="btn" title="Execute next single step (Step-by-Step)">Step</button>
       <button id="btnStop" class="btn btn-danger" disabled title="Abort active execution immediately">Stop</button>
       <button id="btnRecord" class="btn btn-record" title="Record clicks, inputs & keys across all frames (Ctrl+Shift+R)">● Rec</button>
