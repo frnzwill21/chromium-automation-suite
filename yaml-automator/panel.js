@@ -143,11 +143,13 @@
       datasetMeta.textContent = `${datasetRows.length} rows • cols: ${datasetCols.join(', ')}`;
       if (datasetSummaryBadge) datasetSummaryBadge.textContent = `${datasetRows.length} rows`;
       btnClearDataset.style.display = 'inline-flex';
+      if (runRepeatInput) { runRepeatInput.disabled = true; runRepeatInput.title = 'Disabled while Batch CSV/JSON dataset is loaded'; }
     } else {
       datasetPill.classList.add('hidden');
       datasetMeta.textContent = 'No batch dataset loaded (single run mode).';
       if (datasetSummaryBadge) datasetSummaryBadge.textContent = 'Single run';
       btnClearDataset.style.display = 'none';
+      if (runRepeatInput) { runRepeatInput.disabled = false; runRepeatInput.title = 'Repeat entire scenario N times (when no CSV/JSON dataset is loaded)'; }
     }
   }
 

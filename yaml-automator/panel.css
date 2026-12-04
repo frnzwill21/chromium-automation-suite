@@ -853,7 +853,9 @@ html, body {
 
 @media (max-width: 340px) {
   .kbd-hint { display: none; }
+  .repeat-input { width: 38px; }
 }
+.repeat-input:disabled { opacity: 0.42; cursor: not-allowed; }
 
 /* v4.5.0: Quick ×N Run Repeat Control */
 .repeat-input {

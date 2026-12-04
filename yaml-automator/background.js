@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.5.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.5.1 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -89,13 +89,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.5.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.5.1' });
   });
   return true;
 });
 
 
-// --- v4.5.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.5.1: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -632,19 +632,25 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
   if (type === 'repeat') {
     const times = Math.max(1, Math.min(500, Number(param?.times) || 1));
     const body = Array.isArray(param?.actions) ? param.actions : [];
+    const prevLoopIdx = sessionVars.loop_index;
     sendLog(`${prefix} ×${times} (${body.length} step(s)/iter)`, 'info');
-    for (let iter = 1; iter <= times; iter++) {
-      if (isAborted) throw new Error('Aborted');
-      sessionVars.loop_index = String(iter);
-      sendLog(`  ↳ repeat iteration ${iter}/${times}`, 'info');
-      for (let bIdx = 0; bIdx < body.length; bIdx++) {
+    try {
+      for (let iter = 1; iter <= times; iter++) {
         if (isAborted) throw new Error('Aborted');
-        const sub = body[bIdx];
-        const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
-        if (!subOut.ok && !sub.continueOnError) {
-          throw new Error(`repeat[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
+        sessionVars.loop_index = String(iter);
+        sendLog(`  ↳ repeat iteration ${iter}/${times}`, 'info');
+        for (let bIdx = 0; bIdx < body.length; bIdx++) {
+          if (isAborted) throw new Error('Aborted');
+          const sub = body[bIdx];
+          const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
+          if (!subOut.ok && !sub.continueOnError) {
+            throw new Error(`repeat[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
+          }
         }
       }
+    } finally {
+      if (prevLoopIdx === undefined) delete sessionVars.loop_index;
+      else sessionVars.loop_index = prevLoopIdx;
     }
     return { detail: `repeated ${times}x` };
   }
@@ -659,22 +665,28 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const resolvedCond = resolveVariables(condOnly, sessionVars);
     const locs = normalizeParamLocators(resolvedCond);
     if (locs.length === 0) throw new Error('whileVisible requires locators or ref.');
+    const prevLoopIdx = sessionVars.loop_index;
     let ran = 0;
-    for (let iter = 1; iter <= maxIt; iter++) {
-      if (isAborted) throw new Error('Aborted');
-      const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null });
-      if (!check.found || !check.visible) break;
-      ran++;
-      sessionVars.loop_index = String(iter);
-      sendLog(`  ↳ whileVisible iteration ${iter}/${maxIt}`, 'info');
-      for (let bIdx = 0; bIdx < body.length; bIdx++) {
+    try {
+      for (let iter = 1; iter <= maxIt; iter++) {
         if (isAborted) throw new Error('Aborted');
-        const sub = body[bIdx];
-        const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
-        if (!subOut.ok && !sub.continueOnError) {
-          throw new Error(`whileVisible[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
+        const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null });
+        if (!check.found || !check.visible) break;
+        ran++;
+        sessionVars.loop_index = String(iter);
+        sendLog(`  ↳ whileVisible iteration ${iter}/${maxIt}`, 'info');
+        for (let bIdx = 0; bIdx < body.length; bIdx++) {
+          if (isAborted) throw new Error('Aborted');
+          const sub = body[bIdx];
+          const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
+          if (!subOut.ok && !sub.continueOnError) {
+            throw new Error(`whileVisible[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
+          }
         }
       }
+    } finally {
+      if (prevLoopIdx === undefined) delete sessionVars.loop_index;
+      else sessionVars.loop_index = prevLoopIdx;
     }
     sendLog(`${prefix} ✓ finished after ${ran} iteration(s)`, 'success');
     return { detail: `${ran} iter(s)` };
@@ -682,22 +694,32 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
 
   if (type === 'forEach') {
     const items = Array.isArray(param?.items) ? param.items : [];
-    const asVar = String(param?.as || 'item');
+    const rawAs = String(param?.as || 'item');
+    const asVar = (rawAs === '__proto__' || rawAs === 'constructor' || rawAs === 'prototype') ? 'item' : rawAs;
     const body = Array.isArray(param?.actions) ? param.actions : [];
+    const prevLoopIdx = sessionVars.loop_index;
+    const prevAsVal = sessionVars[asVar];
     sendLog(`${prefix} (${items.length} items as \${${asVar}})`, 'info');
-    for (let idx = 0; idx < items.length; idx++) {
-      if (isAborted) throw new Error('Aborted');
-      sessionVars.loop_index = String(idx + 1);
-      sessionVars[asVar] = String(items[idx] ?? '');
-      sendLog(`  ↳ forEach ${idx + 1}/${items.length}: ${asVar}="${sessionVars[asVar].slice(0, 40)}"`, 'info');
-      for (let bIdx = 0; bIdx < body.length; bIdx++) {
+    try {
+      for (let idx = 0; idx < items.length; idx++) {
         if (isAborted) throw new Error('Aborted');
-        const sub = body[bIdx];
-        const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
-        if (!subOut.ok && !sub.continueOnError) {
-          throw new Error(`forEach[#${idx + 1}] step [${sub.type}] failed: ${subOut.error}`);
+        sessionVars.loop_index = String(idx + 1);
+        sessionVars[asVar] = String(items[idx] ?? '');
+        sendLog(`  ↳ forEach ${idx + 1}/${items.length}: ${asVar}="${sessionVars[asVar].slice(0, 40)}"`, 'info');
+        for (let bIdx = 0; bIdx < body.length; bIdx++) {
+          if (isAborted) throw new Error('Aborted');
+          const sub = body[bIdx];
+          const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
+          if (!subOut.ok && !sub.continueOnError) {
+            throw new Error(`forEach[#${idx + 1}] step [${sub.type}] failed: ${subOut.error}`);
+          }
         }
       }
+    } finally {
+      if (prevLoopIdx === undefined) delete sessionVars.loop_index;
+      else sessionVars.loop_index = prevLoopIdx;
+      if (prevAsVal === undefined) delete sessionVars[asVar];
+      else sessionVars[asVar] = prevAsVal;
     }
     return { detail: `${items.length} item(s)` };
   }
@@ -1195,7 +1217,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.5.0: Self-Healing Semantic Locator Fallback ---
+  // --- v4.5.1: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
