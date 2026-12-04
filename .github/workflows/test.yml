@@ -1,0 +1,37 @@
+name: Automated Test Suite
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Syntax check core extension scripts
+        run: |
+          node --check html-extractor/popup.js
+          node --check html-extractor/background.js
+          node --check yaml-automator/replay-core.js
+          node --check yaml-automator/background.js
+          node --check yaml-automator/panel.js
+
+      - name: Run Re:Collector test suites
+        run: |
+          node html-extractor/tests/extractor.test.mjs
+          node html-extractor/tests/intensive.test.mjs
+
+      - name: Run Re:Play unit & DOM integration test suites
+        run: |
+          node yaml-automator/tests/replay.test.js
+          node yaml-automator/tests/dom-integration.test.js

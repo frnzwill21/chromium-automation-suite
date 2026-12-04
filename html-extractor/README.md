@@ -1,4 +1,4 @@
-# Re:Collector (v3.3.0)
+# Re:Collector (v3.3.1)
 
 Manifest V3 Chromium extension for zero-leak offline web archiving, multi-page site crawling, interactive popup/expandable harvesting, AI-ready Markdown/ARIA extraction, and Taurus/YAML Automator locator generation.
 
