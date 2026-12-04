@@ -115,6 +115,10 @@
     const time = new Date().toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const full = `[${time}] ${text}`;
     logEntries.push(full);
+    if (logEntries.length > 500) {
+      logEntries.shift();
+      if (logBox.firstElementChild) logBox.firstElementChild.remove();
+    }
     const div = document.createElement('div');
     div.className = `log-line ${level}`;
     div.textContent = full;
@@ -678,7 +682,7 @@
       runs: compiled.runs,
       tabId: activeTabId,
       continueOnRowError: Boolean(chkContinueRowErr?.checked),
-      infiniteLoop: parseInt(runRepeatInput?.value, 10) === 0
+      infiniteLoop: datasetRows.length === 0 && parseInt(runRepeatInput?.value, 10) === 0
     });
   });
 
