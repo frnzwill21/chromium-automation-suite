@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.4.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.5.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -89,13 +89,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.4.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.5.0' });
   });
   return true;
 });
 
 
-// --- v4.4.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.5.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -613,7 +613,7 @@ async function highlightOnTab(locators, tabId, frame = null) {
 async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = {}, runExtracted = null) {
   const { type } = step;
   // Dynamically interpolate any variables produced by earlier storeVar / extractText steps
-  const param = (type === 'ifExists' || type === 'ifVisible')
+  const param = (type === 'ifExists' || type === 'ifVisible' || type === 'repeat' || type === 'whileVisible' || type === 'forEach')
     ? step.param
     : resolveVariables(step.param, sessionVars);
   const prefix = `[${index + 1}/${total}] ${type}`;
@@ -626,6 +626,80 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     sessionVars[varName] = val;
     sendLog(`${prefix} \${${varName}} = "${val.slice(0, 80)}"`, 'success');
     return;
+  }
+
+  // Native Loops: repeat, whileVisible, forEach
+  if (type === 'repeat') {
+    const times = Math.max(1, Math.min(500, Number(param?.times) || 1));
+    const body = Array.isArray(param?.actions) ? param.actions : [];
+    sendLog(`${prefix} ×${times} (${body.length} step(s)/iter)`, 'info');
+    for (let iter = 1; iter <= times; iter++) {
+      if (isAborted) throw new Error('Aborted');
+      sessionVars.loop_index = String(iter);
+      sendLog(`  ↳ repeat iteration ${iter}/${times}`, 'info');
+      for (let bIdx = 0; bIdx < body.length; bIdx++) {
+        if (isAborted) throw new Error('Aborted');
+        const sub = body[bIdx];
+        const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
+        if (!subOut.ok && !sub.continueOnError) {
+          throw new Error(`repeat[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
+        }
+      }
+    }
+    return { detail: `repeated ${times}x` };
+  }
+
+  if (type === 'whileVisible') {
+    const tab = await chrome.tabs.get(tabId);
+    assertScriptableUrl(tab?.url);
+    const maxIt = Math.max(1, Math.min(200, Number(param?.maxIterations) || 20));
+    const body = Array.isArray(param?.actions) ? param.actions : [];
+    const condOnly = { ...param };
+    delete condOnly.actions;
+    const resolvedCond = resolveVariables(condOnly, sessionVars);
+    const locs = normalizeParamLocators(resolvedCond);
+    if (locs.length === 0) throw new Error('whileVisible requires locators or ref.');
+    let ran = 0;
+    for (let iter = 1; iter <= maxIt; iter++) {
+      if (isAborted) throw new Error('Aborted');
+      const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null });
+      if (!check.found || !check.visible) break;
+      ran++;
+      sessionVars.loop_index = String(iter);
+      sendLog(`  ↳ whileVisible iteration ${iter}/${maxIt}`, 'info');
+      for (let bIdx = 0; bIdx < body.length; bIdx++) {
+        if (isAborted) throw new Error('Aborted');
+        const sub = body[bIdx];
+        const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
+        if (!subOut.ok && !sub.continueOnError) {
+          throw new Error(`whileVisible[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
+        }
+      }
+    }
+    sendLog(`${prefix} ✓ finished after ${ran} iteration(s)`, 'success');
+    return { detail: `${ran} iter(s)` };
+  }
+
+  if (type === 'forEach') {
+    const items = Array.isArray(param?.items) ? param.items : [];
+    const asVar = String(param?.as || 'item');
+    const body = Array.isArray(param?.actions) ? param.actions : [];
+    sendLog(`${prefix} (${items.length} items as \${${asVar}})`, 'info');
+    for (let idx = 0; idx < items.length; idx++) {
+      if (isAborted) throw new Error('Aborted');
+      sessionVars.loop_index = String(idx + 1);
+      sessionVars[asVar] = String(items[idx] ?? '');
+      sendLog(`  ↳ forEach ${idx + 1}/${items.length}: ${asVar}="${sessionVars[asVar].slice(0, 40)}"`, 'info');
+      for (let bIdx = 0; bIdx < body.length; bIdx++) {
+        if (isAborted) throw new Error('Aborted');
+        const sub = body[bIdx];
+        const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
+        if (!subOut.ok && !sub.continueOnError) {
+          throw new Error(`forEach[#${idx + 1}] step [${sub.type}] failed: ${subOut.error}`);
+        }
+      }
+    }
+    return { detail: `${items.length} item(s)` };
   }
 
   // Conditional Branching: ifExists / ifVisible
@@ -1121,7 +1195,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.4.0: Self-Healing Semantic Locator Fallback ---
+  // --- v4.5.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));

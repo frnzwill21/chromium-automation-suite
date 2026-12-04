@@ -17,6 +17,7 @@
   const datasetPill = $('datasetPill');
   const refsBadge = $('refsBadge');
   const btnRun = $('btnRun');
+  const runRepeatInput = $('runRepeatInput');
   const btnStep = $('btnStep');
   const btnStop = $('btnStop');
   const btnRecord = $('btnRecord');
@@ -238,7 +239,8 @@
       scenarioName: scenarioSelect.value,
       runtimeVars,
       externalRefs,
-      dataset: datasetRows
+      dataset: datasetRows,
+      repeatCount: Math.max(1, Math.min(100, parseInt(runRepeatInput?.value, 10) || 1))
     });
     if (!expanded.ok) {
       showToast(expanded.error, 'err');
@@ -451,7 +453,10 @@
     waitForNetworkIdle: '          - waitForNetworkIdle:\n              quietMs: 500\n              timeout: 8000\n',
     hover: '          - hover:\n              locators:\n                - CSS: ".dropdown"\n',
     dragAndDrop: '          - dragAndDrop:\n              source:\n                - CSS: "#draggable"\n              target:\n                - CSS: "#dropzone"\n',
-    pauseForUser: '          - pauseForUser: "Complete CAPTCHA / 2FA / File upload, then click Resume"\n'
+    pauseForUser: '          - pauseForUser: "Complete CAPTCHA / 2FA / File upload, then click Resume"\n',
+    repeat: '          - repeat:\n              times: 3\n              actions:\n                - click:\n                    locators: [{ CSS: "button.load-more" }]\n                - pauseFor: 400ms\n',
+    whileVisible: '          - whileVisible:\n              locators:\n                - CSS: "button.next-page"\n              maxIterations: 15\n              actions:\n                - click:\n                    locators: [{ CSS: "button.next-page" }]\n                - pauseFor: 500ms\n',
+    forEach: '          - forEach:\n              items: ["item-1", "item-2", "item-3"]\n              as: "item"\n              actions:\n                - type:\n                    locators: [{ Name: "search" }]\n                    text: "${item}"\n                - pressKey: "Enter"\n'
   };
 
   insertStepSelect?.addEventListener('change', () => {

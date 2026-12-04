@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.4.0 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
+ * Re:Play v4.5.0 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
  * Supports Re:Collector v3.3.0 (Name/CSS/XPath, Captured Flows, ARIA Snapshot `refs:`),
  * Control Flow (`ifVisible`, `ifExists`, `continueOnError`, `storeVar`, `waitForNetworkIdle`),
  * Data-Driven CSV/JSON Batch Loops, and Auto-Retry metadata.
@@ -40,6 +40,9 @@
     'storeVar',
     'ifExists',
     'ifVisible',
+    'repeat',
+    'whileVisible',
+    'forEach',
     'highlight'
   ]);
 
@@ -240,6 +243,71 @@
 
       param = resolveRefLocators(param, mergedRefs);
 
+      // Handle native loop constructs: repeat, whileVisible, forEach
+      if (type === 'repeat' && param && typeof param === 'object') {
+        dynamicVarDefs.add('loop_index');
+        const times = Math.max(1, Math.min(500, Math.floor(Number(resolveVariables(param.times ?? param.count ?? 1, runtimeVars, missingSet))) || 1));
+        const bodyRaw = Array.isArray(param.actions) ? param.actions : (Array.isArray(param.steps) ? param.steps : []);
+        const bodySteps = bodyRaw
+          .map((sub) => compileSingleAction(sub, scenarioName, requestLabel, reqRetry, reqContinue, indexHolder))
+          .filter(Boolean);
+        return {
+          stepIndex: indexHolder.count++,
+          type,
+          param: { times, actions: bodySteps },
+          retry: 0,
+          retryDelay: 500,
+          continueOnError: Boolean(param.continueOnError ?? reqContinue),
+          scenarioName,
+          requestLabel
+        };
+      }
+
+      if (type === 'whileVisible' && param && typeof param === 'object') {
+        dynamicVarDefs.add('loop_index');
+        const maxIterations = Math.max(1, Math.min(200, Math.floor(Number(param.maxIterations ?? param.max ?? 20)) || 20));
+        const bodyRaw = Array.isArray(param.actions) ? param.actions : (Array.isArray(param.steps) ? param.steps : []);
+        const condParam = { ...param };
+        delete condParam.actions;
+        delete condParam.steps;
+        const resolvedCond = resolveVariables(condParam, runtimeVars, missingSet);
+        const bodySteps = bodyRaw
+          .map((sub) => compileSingleAction(sub, scenarioName, requestLabel, reqRetry, reqContinue, indexHolder))
+          .filter(Boolean);
+        return {
+          stepIndex: indexHolder.count++,
+          type,
+          param: { ...resolvedCond, maxIterations, actions: bodySteps },
+          retry: 0,
+          retryDelay: 500,
+          continueOnError: Boolean(param.continueOnError ?? reqContinue),
+          scenarioName,
+          requestLabel
+        };
+      }
+
+      if (type === 'forEach' && param && typeof param === 'object') {
+        const asVar = String(param.as || 'item').trim() || 'item';
+        dynamicVarDefs.add(asVar);
+        dynamicVarDefs.add('loop_index');
+        const rawItems = Array.isArray(param.items) ? param.items : [];
+        const resolvedItems = resolveVariables(rawItems, runtimeVars, missingSet);
+        const bodyRaw = Array.isArray(param.actions) ? param.actions : (Array.isArray(param.steps) ? param.steps : []);
+        const bodySteps = bodyRaw
+          .map((sub) => compileSingleAction(sub, scenarioName, requestLabel, reqRetry, reqContinue, indexHolder))
+          .filter(Boolean);
+        return {
+          stepIndex: indexHolder.count++,
+          type,
+          param: { items: resolvedItems, as: asVar, actions: bodySteps },
+          retry: 0,
+          retryDelay: 500,
+          continueOnError: Boolean(param.continueOnError ?? reqContinue),
+          scenarioName,
+          requestLabel
+        };
+      }
+
       // Handle conditional branches (ifExists / ifVisible)
       if ((type === 'ifExists' || type === 'ifVisible') && param && typeof param === 'object') {
         const thenRaw = Array.isArray(param.then) ? param.then : [];
@@ -351,6 +419,7 @@
         if (!SUPPORTED_ACTIONS.has(s.type)) acc.add(s.type);
         if (s.param && Array.isArray(s.param.then)) collectUnknown(s.param.then, acc);
         if (s.param && Array.isArray(s.param.else)) collectUnknown(s.param.else, acc);
+        if (s.param && Array.isArray(s.param.actions)) collectUnknown(s.param.actions, acc);
       }
     }
     const unknownSet = new Set();
@@ -473,14 +542,18 @@
 
   function expandDatasetRuns(parsedResult, options = {}) {
     const dataset = Array.isArray(options.dataset) ? options.dataset : [];
+    const repeatCount = Math.max(1, Math.min(100, Math.floor(Number(options.repeatCount) || 1)));
     if (dataset.length === 0) {
       const single = normalizeActions(parsedResult, options);
       if (!single.ok) return single;
-    
-  return {
+      const runs = [];
+      for (let rep = 0; rep < repeatCount; rep++) {
+        runs.push({ rowIndex: rep, rowVars: { loop_index: String(rep + 1) }, steps: single.steps });
+      }
+      return {
         ok: true,
-        runs: [{ rowIndex: 0, rowVars: {}, steps: single.steps }],
-        totalSteps: single.steps.length,
+        runs,
+        totalSteps: single.steps.length * repeatCount,
         missingVars: single.missingVars,
         unknownActions: single.unknownActions,
         refsCount: single.refsCount
@@ -826,7 +899,7 @@ scenarios:
 
 
 
-  // --- v4.4.0: Export Re:Play YAML to Playwright (.spec.ts) ---
+  // --- v4.5.0: Export Re:Play YAML to Playwright (.spec.ts) ---
   function locatorToPlaywright(locators) {
     if (!Array.isArray(locators) || locators.length === 0) return "page.locator('body')";
     const first = locators[0];
@@ -934,6 +1007,24 @@ scenarios:
     } else if (type === 'storeVar') {
       const varName = allocatePwVar(param?.name || 'v', usedVars, varMap);
       lines.push(`${indent}const ${varName} = ${JSON.stringify(String(param?.value ?? ''))};`);
+    } else if (type === 'repeat') {
+      const times = Math.max(1, Number(param?.times) || 1);
+      const idxVar = allocatePwVar('loop_index', usedVars, varMap);
+      lines.push(`${indent}for (let ${idxVar} = 1; ${idxVar} <= ${times}; ${idxVar}++) {`);
+      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
+      lines.push(`${indent}}`);
+    } else if (type === 'whileVisible') {
+      const maxIt = Math.max(1, Number(param?.maxIterations) || 20);
+      const idxVar = allocatePwVar('loop_index', usedVars, varMap);
+      lines.push(`${indent}for (let ${idxVar} = 1; ${idxVar} <= ${maxIt} && await ${locExpr}.isVisible(); ${idxVar}++) {`);
+      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
+      lines.push(`${indent}}`);
+    } else if (type === 'forEach') {
+      const itemVar = allocatePwVar(param?.as || 'item', usedVars, varMap);
+      const itemsJson = JSON.stringify(Array.isArray(param?.items) ? param.items : []);
+      lines.push(`${indent}for (const ${itemVar} of ${itemsJson}) {`);
+      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
+      lines.push(`${indent}}`);
     } else if (type === 'ifVisible' || type === 'ifExists') {
       const checkExpr = type === 'ifVisible' ? `await ${locExpr}.isVisible()` : `(await ${locExpr}.count()) > 0`;
       lines.push(`${indent}if (${checkExpr}) {`);
@@ -966,7 +1057,7 @@ scenarios:
     const out = [
       `import { test, expect } from '@playwright/test';`,
       '',
-      `// Generated by Re:Play v4.4.0`,
+      `// Generated by Re:Play v4.5.0`,
       `test(${JSON.stringify(title)}, async ({ page }) => {`
     ];
     const usedVars = new Set();
@@ -978,7 +1069,7 @@ scenarios:
     return { ok: true, code: out.join('\n'), stepCount: norm.steps.length };
   }
 
-  // --- v4.4.0: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
+  // --- v4.5.0: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
