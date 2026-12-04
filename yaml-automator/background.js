@@ -697,7 +697,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     try {
       for (let iter = 1; iter <= maxIt; iter++) {
         if (isAborted) throw new Error('Aborted');
-        const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null });
+        const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null, nth: resolvedCond?.nth ?? resolvedCond?.index ?? null });
         if (!check.found || !check.visible) break;
         ran++;
         sessionVars.loop_index = String(iter);
@@ -805,7 +805,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const resolvedCond = resolveVariables(condOnly, sessionVars);
     const locs = normalizeParamLocators(resolvedCond);
     if (locs.length === 0) throw new Error(`${type} requires locators or ref.`);
-    const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null });
+    const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null, nth: resolvedCond?.nth ?? resolvedCond?.index ?? null });
     const conditionMet = type === 'ifVisible' ? (check.found && check.visible) : Boolean(check.found);
     const branch = conditionMet ? (param?.then || []) : (param?.else || []);
     sendLog(`${prefix} → ${conditionMet ? 'TRUE (then)' : 'FALSE (else)'} [${branch.length} step(s)]`, 'info');
@@ -927,7 +927,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
 
     while (Date.now() <= deadline) {
       if (isAborted) throw new Error('Aborted');
-      const check = await execPageAction(tabId, 'probeElement', { locators, frame: frameFilter });
+      const check = await execPageAction(tabId, 'probeElement', { locators, frame: frameFilter, nth: param?.nth ?? param?.index ?? null });
       if (type === 'waitFor' && check.found) {
         sendLog(`${prefix} ✓ element present`, 'success');
         return;
@@ -1274,7 +1274,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
   if (actionType === 'highlight') {
-    const el = findElementDeep(locs);
+    const el = findElementDeep(locs, nthArg);
     if (!el) return { ok: false, error: 'Element not found for given locators.' };
     if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
     const prevOutline = el.style.outline;
@@ -1478,9 +1478,10 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     return { el: bestEl, healedCss: buildHealedCss(bestEl), originalLocator: String(orig), healReason: bestReason };
   }
 
+  const hasExplicitNth = nthArg !== null && nthArg !== undefined && String(nthArg).trim() !== '';
   let el = findElementDeep(locs, nthArg);
   let healMeta = null;
-  if (!el && actionType !== 'assertVisible' && actionType !== 'probeElement') {
+  if (!el && !hasExplicitNth && actionType !== 'assertVisible' && actionType !== 'probeElement') {
     const healed = selfHealElement(locs, param);
     if (healed) {
       el = healed.el;

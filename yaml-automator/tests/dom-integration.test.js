@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.6.0 — Real DOM Integration Test Suite
+ * Re:Play v4.6.1 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.6.0 DOM Integration Test Suite ===');
+console.log('=== Re:Play v4.6.1 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();
@@ -292,6 +292,30 @@ test('countElements & nth (1-based index and "last") target distinct identical e
   const r2 = exec('click', { locators: [{ CSS: '.any-item' }], nth: 2 });
   assert.strictEqual(r2.ok, true);
   assert.ok(els.radixBtnEl.events.some((e) => e.type === 'native_click'), 'nth: 2 should click 2nd element (radixBtnEl)');
+});
+
+
+test('out-of-bounds nth fails cleanly without triggering self-healing to another element', () => {
+  const { exec, els } = createSandbox();
+  const res = exec('click', {
+    locators: [{ CSS: '.any-item' }],
+    nth: 99,
+    _refName: 'Open Menu'
+  });
+  assert.strictEqual(res.ok, false, 'Out-of-bounds nth: 99 must fail cleanly');
+  assert.strictEqual(Boolean(res.healed), false, 'Out-of-bounds nth must NOT self-heal');
+  assert.strictEqual(els.radixBtnEl.events.length, 0, 'Must not click unrelated element #1');
+});
+
+test('probeElement respects nth index (in-bounds vs out-of-bounds)', () => {
+  const { exec } = createSandbox();
+  const okProbe = exec('probeElement', { locators: [{ CSS: '.any-item' }], nth: 2 });
+  assert.strictEqual(okProbe.ok, true);
+  assert.strictEqual(okProbe.found, true);
+
+  const oobProbe = exec('probeElement', { locators: [{ CSS: '.any-item' }], nth: 99 });
+  assert.strictEqual(oobProbe.ok, true);
+  assert.strictEqual(oobProbe.found, false);
 });
 
 console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);
