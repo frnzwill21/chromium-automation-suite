@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.6.1 — Real DOM Integration Test Suite
+ * Re:Play v4.6.2 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.6.1 DOM Integration Test Suite ===');
+console.log('=== Re:Play v4.6.2 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();
@@ -316,6 +316,31 @@ test('probeElement respects nth index (in-bounds vs out-of-bounds)', () => {
   const oobProbe = exec('probeElement', { locators: [{ CSS: '.any-item' }], nth: 99 });
   assert.strictEqual(oobProbe.ok, true);
   assert.strictEqual(oobProbe.found, false);
+});
+
+
+test('invalid nth (0, negative, unresolved var) fails cleanly instead of clicking element #1', () => {
+  const { exec, els } = createSandbox();
+  for (const bad of [0, -1, '${loop_idx}', 'abc']) {
+    const r = exec('click', { locators: [{ CSS: '.any-item' }], nth: bad });
+    assert.strictEqual(r.ok, false, `Invalid nth=${bad} must fail cleanly`);
+  }
+  assert.strictEqual(els.radixBtnEl.events.length, 0, 'Invalid nth must never click element #1');
+});
+
+test('Text locator counts and targets multiple identical text elements via countElements & nth', () => {
+  const { exec, els } = createSandbox();
+  els.radixBtnEl.innerText = 'Detail';
+  els.radixBtnEl.textContent = 'Detail';
+  els.selectEl.innerText = 'Detail';
+  els.selectEl.textContent = 'Detail';
+  const cnt = exec('countElements', { locators: [{ Text: 'Detail' }] });
+  assert.strictEqual(cnt.ok, true);
+  assert.strictEqual(cnt.count, 2, `Expected 2 matching Text elements, got ${cnt.count}`);
+
+  const r2 = exec('click', { locators: [{ Text: 'Detail' }], nth: 2 });
+  assert.strictEqual(r2.ok, true);
+  assert.ok(els.selectEl.events.some((e) => e.type === 'native_click'), 'Text nth: 2 should click 2nd matching element');
 });
 
 console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);

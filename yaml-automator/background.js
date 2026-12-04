@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.6.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.6.2 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -89,13 +89,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.6.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.6.2' });
   });
   return true;
 });
 
 
-// --- v4.6.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.6.2: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -1034,6 +1034,9 @@ async function execPageAction(tabId, actionType, param) {
         return { ...r, frameId: entry.frameId };
       }
     }
+    if (actionType === 'countElements') {
+      return { ok: true, count: 0 };
+    }
     if (actionType === 'probeElement') {
       return { ok: true, found: false, visible: false };
     }
@@ -1108,6 +1111,40 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     return null;
   }
 
+  function queryAllByTextDeep(root, targetText, acc = []) {
+    const needle = String(targetText || '').trim().toLowerCase();
+    if (!needle) return acc;
+    const candidates = root.querySelectorAll('button, a, label, [role="button"], [role="menuitem"], [role="tab"], input[type="submit"], span, div, h1, h2, h3, p');
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      const txt = (el.innerText || el.textContent || el.getAttribute?.('aria-label') || '').trim().toLowerCase();
+      if (txt === needle || (txt.includes(needle) && el.children.length === 0)) {
+        // Avoid double-counting an ancestor container whose child is also a matching element
+        if (typeof el.contains === 'function') {
+          let hasMatchingChild = false;
+          for (let j = i + 1; j < candidates.length; j++) {
+            const c = candidates[j];
+            if (el.contains(c)) {
+              const cTxt = (c.innerText || c.textContent || c.getAttribute?.('aria-label') || '').trim().toLowerCase();
+              if (cTxt === needle || (cTxt.includes(needle) && c.children.length === 0)) {
+                hasMatchingChild = true;
+                break;
+              }
+            }
+          }
+          if (hasMatchingChild) continue;
+        }
+        acc.push(el);
+      }
+    }
+    const all = root.querySelectorAll('*');
+    for (let i = 0; i < all.length; i++) {
+      const sr = getShadow(all[i]);
+      if (sr) queryAllByTextDeep(sr, targetText, acc);
+    }
+    return acc;
+  }
+
   function cssEscapeAttr(val) {
     return String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   }
@@ -1156,8 +1193,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
           list = [];
         }
       } else if (loc.Text) {
-        const single = queryByTextDeep(document, loc.Text);
-        if (single) list = [single];
+        list = queryAllByTextDeep(document, loc.Text);
       }
       if (list.length > 0) return list;
     }
@@ -1172,7 +1208,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
       if (s === 'last') return all[all.length - 1];
       const idx = Math.floor(Number(s));
       if (Number.isFinite(idx) && idx >= 1) return all[idx - 1] || null;
-      return all[0];
+      return null;
     }
     if (!Array.isArray(locators)) return null;
     for (const loc of locators) {
@@ -1360,7 +1396,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.6.0: Self-Healing Semantic Locator Fallback ---
+  // --- v4.6.2: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));

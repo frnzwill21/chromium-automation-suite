@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.6.1 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
+ * Re:Play v4.6.2 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
  * Supports Re:Collector v3.3.0 (Name/CSS/XPath, Captured Flows, ARIA Snapshot `refs:`),
  * Control Flow (`ifVisible`, `ifExists`, `continueOnError`, `storeVar`, `waitForNetworkIdle`),
  * Data-Driven CSV/JSON Batch Loops, and Auto-Retry metadata.
@@ -930,7 +930,7 @@ scenarios:
 
 
 
-  // --- v4.6.1: Export Re:Play YAML to Playwright (.spec.ts) ---
+  // --- v4.6.2: Export Re:Play YAML to Playwright (.spec.ts) ---
   function locatorToPlaywright(locators) {
     if (!Array.isArray(locators) || locators.length === 0) return "page.locator('body')";
     const first = locators[0];
@@ -986,7 +986,7 @@ scenarios:
     let locExpr = locatorToPlaywright(locs);
     if (param && typeof param === 'object' && (param.nth !== undefined || param.index !== undefined)) {
       const rawNth = String(param.nth ?? param.index).trim();
-      if (rawNth === 'last') locExpr += '.last()';
+      if (rawNth.toLowerCase() === 'last') locExpr += '.last()';
       else if (/^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.test(rawNth)) {
         const vk = rawNth.slice(2, -1);
         const mapped = varMap.get(vk) || vk;
@@ -1051,36 +1051,42 @@ scenarios:
       lines.push(`${indent}const ${varName} = ${JSON.stringify(String(param?.value ?? ''))};`);
     } else if (type === 'repeat') {
       const times = Number(param?.times);
-      const idxVar = allocatePwVar('loop_index', usedVars, varMap);
+      const bodyMap = new Map(varMap);
+      const idxVar = allocatePwVar('loop_index', usedVars, bodyMap);
       if (times === 0) {
         lines.push(`${indent}for (let ${idxVar} = 1; ; ${idxVar}++) { // Infinite loop`);
       } else {
         lines.push(`${indent}for (let ${idxVar} = 1; ${idxVar} <= ${Math.max(1, times || 1)}; ${idxVar}++) {`);
       }
-      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
+      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, bodyMap));
       lines.push(`${indent}}`);
     } else if (type === 'whileVisible') {
       const maxIt = Number(param?.maxIterations);
-      const idxVar = allocatePwVar('loop_index', usedVars, varMap);
+      const bodyMap = new Map(varMap);
+      const idxVar = allocatePwVar('loop_index', usedVars, bodyMap);
       if (maxIt === 0) {
         lines.push(`${indent}for (let ${idxVar} = 1; await ${locExpr}.isVisible(); ${idxVar}++) {`);
       } else {
         lines.push(`${indent}for (let ${idxVar} = 1; ${idxVar} <= ${Math.max(1, maxIt || 20)} && await ${locExpr}.isVisible(); ${idxVar}++) {`);
       }
-      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
+      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, bodyMap));
       lines.push(`${indent}}`);
     } else if (type === 'forEachElement') {
-      const cntVar = allocatePwVar('loop_count', usedVars, varMap);
-      const idxVar = allocatePwVar('loop_index', usedVars, varMap);
+      const bodyMap = new Map(varMap);
+      const cntVar = allocatePwVar('loop_count', usedVars, bodyMap);
+      const idxVar = allocatePwVar('loop_index', usedVars, bodyMap);
+      const rawMax = Number(param?.maxItems);
+      const limitExpr = rawMax > 0 ? `Math.min(${cntVar}, ${rawMax})` : cntVar;
       lines.push(`${indent}const ${cntVar} = await ${locExpr}.count();`);
-      lines.push(`${indent}for (let ${idxVar} = 1; ${idxVar} <= ${cntVar}; ${idxVar}++) {`);
-      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
+      lines.push(`${indent}for (let ${idxVar} = 1; ${idxVar} <= ${limitExpr}; ${idxVar}++) {`);
+      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, bodyMap));
       lines.push(`${indent}}`);
     } else if (type === 'forEach') {
-      const itemVar = allocatePwVar(param?.as || 'item', usedVars, varMap);
+      const bodyMap = new Map(varMap);
+      const itemVar = allocatePwVar(param?.as || 'item', usedVars, bodyMap);
       const itemsJson = JSON.stringify(Array.isArray(param?.items) ? param.items : []);
       lines.push(`${indent}for (const ${itemVar} of ${itemsJson}) {`);
-      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
+      for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, bodyMap));
       lines.push(`${indent}}`);
     } else if (type === 'ifVisible' || type === 'ifExists') {
       const checkExpr = type === 'ifVisible' ? `await ${locExpr}.isVisible()` : `(await ${locExpr}.count()) > 0`;
@@ -1114,7 +1120,7 @@ scenarios:
     const out = [
       `import { test, expect } from '@playwright/test';`,
       '',
-      `// Generated by Re:Play v4.6.1`,
+      `// Generated by Re:Play v4.6.2`,
       `test(${JSON.stringify(title)}, async ({ page }) => {`
     ];
     const usedVars = new Set();
@@ -1126,7 +1132,7 @@ scenarios:
     return { ok: true, code: out.join('\n'), stepCount: norm.steps.length };
   }
 
-  // --- v4.6.1: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
+  // --- v4.6.2: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
