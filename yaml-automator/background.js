@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.3.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.4.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -11,6 +11,8 @@ const { parseDurationMs, isSafeNavigableUrl, resolveVariables } = self.RePlayCor
 
 let isRunning = false;
 let isAborted = false;
+let isPausedForUser = false;
+let resumeResolver = null;
 let isRecording = false;
 let recordingTabId = null;
 let stepSessionVars = {};
@@ -87,13 +89,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.3.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.4.0' });
   });
   return true;
 });
 
 
-// --- v4.3.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.4.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -199,8 +201,25 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'RESUME_AUTOMATION') {
+    isPausedForUser = false;
+    if (typeof resumeResolver === 'function') {
+      const fn = resumeResolver;
+      resumeResolver = null;
+      fn(true);
+    }
+    sendResponse({ status: 'resumed' });
+    return true;
+  }
+
   if (msg.type === 'STOP_AUTOMATION') {
     isAborted = true;
+    isPausedForUser = false;
+    if (typeof resumeResolver === 'function') {
+      const fn = resumeResolver;
+      resumeResolver = null;
+      fn(false);
+    }
     sendLog('Stop requested — aborting active step...', 'warn');
     sendResponse({ status: 'stopping' });
     return true;
@@ -248,7 +267,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'GET_STATE') {
-    sendResponse({ isRunning, isRecording });
+    sendResponse({ isRunning, isRecording, isPausedForUser });
     return true;
   }
 
@@ -666,6 +685,20 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     return;
   }
 
+  if (type === 'pauseForUser') {
+    const message = typeof param === 'string' ? param : (param?.message || 'Complete manual step (CAPTCHA / 2FA / File), then click Resume.');
+    isPausedForUser = true;
+    sendLog(`${prefix}: ${message}`, 'warn');
+    broadcast({ type: 'PAUSED_FOR_USER', message, stepIndex: index });
+    const resumed = await new Promise((resolve) => {
+      resumeResolver = resolve;
+    });
+    isPausedForUser = false;
+    if (!resumed || isAborted) throw new Error('Aborted');
+    sendLog(`${prefix} ✓ resumed by user`, 'success');
+    return { detail: 'resumed' };
+  }
+
   if (type === 'assertUrl') {
     const tab = await chrome.tabs.get(tabId);
     const currentUrl = tab?.url || '';
@@ -1060,8 +1093,35 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     return { ok: true, detail: `<${el.tagName.toLowerCase()}>` };
   }
 
+  if (actionType === 'dragAndDrop') {
+    const srcLocs = extractLocators(param?.source || param?.from);
+    const dstLocs = extractLocators(param?.target || param?.to || param?.targetLocators);
+    const srcEl = findElementDeep(srcLocs);
+    const dstEl = findElementDeep(dstLocs);
+    if (!srcEl) return { ok: false, error: 'dragAndDrop source element not found.' };
+    if (!dstEl) return { ok: false, error: 'dragAndDrop target element not found.' };
+    if (typeof srcEl.scrollIntoView === 'function') srcEl.scrollIntoView({ behavior: 'instant', block: 'center' });
+    const dt = typeof DataTransfer === 'function' ? new DataTransfer() : { data: {}, setData(k,v){this.data[k]=v;}, getData(k){return this.data[k]||'';} };
+    const mkDrag = (t) => {
+      const ev = typeof DragEvent === 'function' ? new DragEvent(t, { bubbles: true, cancelable: true, composed: true, dataTransfer: dt }) : new Event(t, { bubbles: true, cancelable: true, composed: true });
+      if (!ev.dataTransfer) { try { Object.defineProperty(ev, 'dataTransfer', { value: dt }); } catch {} }
+      return ev;
+    };
+    const common = { bubbles: true, cancelable: true, composed: true, view: window };
+    if (typeof PointerEvent === 'function') srcEl.dispatchEvent(new PointerEvent('pointerdown', { ...common, buttons: 1 }));
+    srcEl.dispatchEvent(new MouseEvent('mousedown', { ...common, buttons: 1 }));
+    srcEl.dispatchEvent(mkDrag('dragstart'));
+    dstEl.dispatchEvent(mkDrag('dragenter'));
+    dstEl.dispatchEvent(mkDrag('dragover'));
+    dstEl.dispatchEvent(mkDrag('drop'));
+    srcEl.dispatchEvent(mkDrag('dragend'));
+    if (typeof PointerEvent === 'function') dstEl.dispatchEvent(new PointerEvent('pointerup', common));
+    dstEl.dispatchEvent(new MouseEvent('mouseup', common));
+    return { ok: true, detail: `dragged <${srcEl.tagName.toLowerCase()}> → <${dstEl.tagName.toLowerCase()}>` };
+  }
 
-  // --- v4.3.0: Self-Healing Semantic Locator Fallback ---
+
+  // --- v4.4.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -1443,6 +1503,10 @@ function injectSmartRecorder() {
     if (tag === 'SELECT' || tag === 'TEXTAREA') return;
     if (tag === 'INPUT') {
       const t = (interactive.type || 'text').toLowerCase();
+      if (t === 'file') {
+        emit({ type: 'pauseForUser', message: `Select file for ${buildCss(interactive)}, then click Resume` });
+        return;
+      }
       if (t === 'checkbox' || t === 'radio') {
         emit({
           type: interactive.checked ? 'check' : 'uncheck',
@@ -1453,6 +1517,10 @@ function injectSmartRecorder() {
         });
       }
       return;
+    }
+    if (lastHoverTrigger && lastHoverTrigger !== interactive && Date.now() - lastHoverTs < 4000 && lastHoverTrigger.contains?.(interactive)) {
+      emit({ type: 'hover', name: lastHoverTrigger.getAttribute('name') || '', css: buildCss(lastHoverTrigger), xpath: buildXPath(lastHoverTrigger) });
+      lastHoverTrigger = null;
     }
     emit({
       type: 'click',
@@ -1499,6 +1567,50 @@ function injectSmartRecorder() {
     }
   }
 
+  let lastHoverTrigger = null;
+  let lastHoverTs = 0;
+  function onMouseOver(e) {
+    const raw = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+    if (!raw || raw.nodeType !== 1) return;
+    const trig = raw.closest?.('[aria-haspopup], [aria-expanded], [data-hover], nav li, .dropdown');
+    if (trig && trig !== lastHoverTrigger) {
+      lastHoverTrigger = trig;
+      lastHoverTs = Date.now();
+    }
+  }
+
+  let lastRecordedScrollY = Math.round(window.scrollY || 0);
+  let scrollDebounce = null;
+  function onScroll() {
+    if (window !== window.top) return;
+    clearTimeout(scrollDebounce);
+    scrollDebounce = setTimeout(() => {
+      const curY = Math.round(window.scrollY || 0);
+      if (Math.abs(curY - lastRecordedScrollY) >= 250) {
+        lastRecordedScrollY = curY;
+        emit({ type: 'scrollTo', y: curY });
+      }
+    }, 400);
+  }
+
+  let dragSourceInfo = null;
+  function onDragStart(e) {
+    const el = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+    if (!el || el.nodeType !== 1) return;
+    dragSourceInfo = { css: buildCss(el), xpath: buildXPath(el) };
+  }
+  function onDrop(e) {
+    if (!dragSourceInfo) return;
+    const el = (typeof e.composedPath === 'function' && e.composedPath()[0]) || e.target;
+    if (!el || el.nodeType !== 1) return;
+    emit({ type: 'dragAndDrop', source: dragSourceInfo, target: { css: buildCss(el), xpath: buildXPath(el) } });
+    dragSourceInfo = null;
+  }
+
+  document.addEventListener('mouseover', onMouseOver, true);
+  window.addEventListener('scroll', onScroll, { passive: true });
+  document.addEventListener('dragstart', onDragStart, true);
+  document.addEventListener('drop', onDrop, true);
   document.addEventListener('click', onClick, true);
   document.addEventListener('change', onChange, true);
   document.addEventListener('keydown', onKeyDown, true);
@@ -1527,6 +1639,11 @@ function injectSmartRecorder() {
   }
 
   window.__replayRecorderCleanup = () => {
+    clearTimeout(scrollDebounce);
+    document.removeEventListener('mouseover', onMouseOver, true);
+    window.removeEventListener('scroll', onScroll);
+    document.removeEventListener('dragstart', onDragStart, true);
+    document.removeEventListener('drop', onDrop, true);
     document.removeEventListener('click', onClick, true);
     document.removeEventListener('change', onChange, true);
     document.removeEventListener('keydown', onKeyDown, true);

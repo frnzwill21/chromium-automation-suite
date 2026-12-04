@@ -36,6 +36,9 @@
   const btnLoadYaml = $('btnLoadYaml');
   const btnExportPw = $('btnExportPw');
   const btnExportTrace = $('btnExportTrace');
+  const resumeCard = $('resumeCard');
+  const resumeText = $('resumeText');
+  const btnResume = $('btnResume');
   const healCard = $('healCard');
   const healText = $('healText');
   const btnApplyHeal = $('btnApplyHeal');
@@ -445,7 +448,10 @@
     ifVisible: '          - ifVisible:\n              locators:\n                - CSS: ".popup"\n              then:\n                - click:\n                    locators: [{ CSS: ".popup .close" }]\n',
     extractText: '          - extractText:\n              locators:\n                - CSS: "h1"\n              saveAs: "result"\n',
     pressKey: '          - pressKey: "Escape"\n',
-    waitForNetworkIdle: '          - waitForNetworkIdle:\n              quietMs: 500\n              timeout: 8000\n'
+    waitForNetworkIdle: '          - waitForNetworkIdle:\n              quietMs: 500\n              timeout: 8000\n',
+    hover: '          - hover:\n              locators:\n                - CSS: ".dropdown"\n',
+    dragAndDrop: '          - dragAndDrop:\n              source:\n                - CSS: "#draggable"\n              target:\n                - CSS: "#dropzone"\n',
+    pauseForUser: '          - pauseForUser: "Complete CAPTCHA / 2FA / File upload, then click Resume"\n'
   };
 
   insertStepSelect?.addEventListener('change', () => {
@@ -701,7 +707,14 @@
     );
   });
 
+  btnResume?.addEventListener('click', () => {
+    resumeCard?.classList.remove('visible');
+    chrome.runtime.sendMessage({ type: 'RESUME_AUTOMATION' });
+    showToast('Resumed automation.');
+  });
+
   btnStop.addEventListener('click', () => {
+    resumeCard?.classList.remove('visible');
     chrome.runtime.sendMessage({ type: 'STOP_AUTOMATION' });
   });
 
@@ -854,6 +867,11 @@
     } else if (msg.type === 'EXTRACTED_DATA' && msg.row) {
       extractedRows.push(msg.row);
       renderDataTable();
+    } else if (msg.type === 'PAUSED_FOR_USER') {
+      resumeText.textContent = msg.message || 'Complete manual step, then click Resume';
+      resumeCard?.classList.add('visible');
+      switchTab('console');
+      showToast('Paused for manual step — click ▶ Resume when ready.');
     } else if (msg.type === 'SELF_HEALED' && msg.healedCss) {
       lastHealSuggestion = msg;
       healText.textContent = `Healed: ${msg.originalLocator || 'locator'} → ${msg.healedCss}`;

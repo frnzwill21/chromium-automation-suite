@@ -14,7 +14,7 @@
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v4.3.0</span>
+          <span class="version-pill">v4.4.0</span>
         </div>
       </div>
       <div class="header-actions">
@@ -107,6 +107,9 @@
           <option value="extractText">extractText</option>
           <option value="pressKey">pressKey</option>
           <option value="waitForNetworkIdle">networkIdle</option>
+          <option value="hover">hover</option>
+          <option value="dragAndDrop">dragAndDrop</option>
+          <option value="pauseForUser">pauseForUser</option>
         </select>
       </div>
       <div class="toolbar-actions">
@@ -129,6 +132,10 @@
         <button id="btnExportTrace" class="btn btn-sm btn-bridge" title="Download visual HTML Trace Report of latest run">Trace HTML</button>
         <button id="btnClearLogs" class="btn btn-sm">Clear</button>
       </div>
+      <div id="resumeCard" class="heal-card">
+        <span id="resumeText" class="heal-text">Paused for manual step</span>
+        <button id="btnResume" class="btn btn-sm btn-primary">▶ Resume</button>
+      </div>
       <div id="healCard" class="heal-card">
         <span id="healText" class="heal-text">Self-healed selector ready</span>
         <button id="btnApplyHeal" class="btn btn-sm">Heal YAML</button>
@@ -141,7 +148,7 @@
         <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
       </div>
       <div id="logBox" class="log-box">
-        <div class="log-line info">Re:Play v4.3 ready (Control Flow + Network Idle + iframe + Shadow DOM + Batch Loop).</div>
+        <div class="log-line info">Re:Play v4.4 ready (Control Flow + Network Idle + iframe + Shadow DOM + Batch Loop).</div>
       </div>
     </section>
 

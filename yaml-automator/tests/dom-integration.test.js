@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.3.0 — Real DOM Integration Test Suite
+ * Re:Play v4.4.0 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.3.0 DOM Integration Test Suite ===');
+console.log('=== Re:Play v4.4.0 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();
@@ -265,6 +265,20 @@ test('Self-healing ignores hidden (display:none) elements & blocks partial match
   els.radixBtnEl.textContent = 'Delete Account';
   const dangerRes = exec('click', { locators: [{ CSS: '.missing-del' }], _refName: 'Delete' });
   assert.strictEqual(dangerRes.ok, false, 'Destructive partial-match self-heal should be blocked!');
+});
+
+
+test('dragAndDrop dispatches full dragstart -> dragenter -> dragover -> drop -> dragend sequence', () => {
+  const { exec, els } = createSandbox();
+  const res = exec('dragAndDrop', {
+    source: [{ ID: 'open-menu' }],
+    target: [{ ID: 'grade-select' }]
+  });
+  assert.strictEqual(res.ok, true, res.error);
+  const srcEvs = els.radixBtnEl.events.map((e) => e.type);
+  const dstEvs = els.selectEl.events.map((e) => e.type);
+  assert.ok(srcEvs.includes('dragstart') && srcEvs.includes('dragend'), `Missing dragstart/dragend: ${srcEvs}`);
+  assert.ok(dstEvs.includes('dragover') && dstEvs.includes('drop'), `Missing dragover/drop: ${dstEvs}`);
 });
 
 console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);
