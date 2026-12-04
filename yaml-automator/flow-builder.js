@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.1 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * Re:Play v5.0.2 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
  * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
  * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
  * controls, and 1-click Smart Generalize to forEachElement.
@@ -120,6 +120,7 @@
     let currentDoc = null;
     let currentScenarioName = null;
     let currentReqIdx = 0;
+    let implicitUrlOffset = 0;
     let expandedKeys = new Set();
     let stepStatuses = new Map(); // top-level stepIndex -> { status, durationMs, healed, error }
     let dragSourcePath = null;
@@ -136,11 +137,12 @@
         const sc = doc.scenarios[chosen];
         if (sc && Array.isArray(sc.requests) && sc.requests.length > 0) {
           currentReqIdx = 0;
+          implicitUrlOffset = sc.requests[0].url ? 1 : 0;
           if (!Array.isArray(sc.requests[0].actions)) sc.requests[0].actions = [];
           return sc.requests[0].actions;
         }
       }
-      if (Array.isArray(doc.actions)) return doc.actions;
+      if (Array.isArray(doc.actions)) { implicitUrlOffset = 0; return doc.actions; }
       return null;
     }
 
@@ -666,8 +668,10 @@
     }
 
     function setStepStatus(stepIdx, status, meta = {}) {
-      stepStatuses.set(stepIdx, { status, ...meta });
-      const card = container.querySelector(`.flow-list > .flow-card[data-path="${stepIdx}"]`);
+      const cardIdx = stepIdx - implicitUrlOffset;
+      if (cardIdx < 0) return;
+      stepStatuses.set(cardIdx, { status, ...meta });
+      const card = container.querySelector(`.flow-list > .flow-card[data-path="${cardIdx}"]`);
       if (!card) return;
       card.classList.remove('status-running', 'status-passed', 'status-failed', 'status-skipped');
       card.classList.add(`status-${status}`);

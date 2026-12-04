@@ -329,8 +329,8 @@
       chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
       refreshScenarioDropdown();
     updateEditorGutter();
-      switchTab('editor');
-      showToast('Imported Re:Collector Scenario YAML!');
+      switchTab('flow');
+      showToast('Imported Re:Collector Scenario into Visual Flow!');
       appendLog('Imported Scenario YAML from Re:Collector.', 'success');
       return true;
     }
@@ -818,8 +818,8 @@
           chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
           refreshScenarioDropdown();
     updateEditorGutter();
-          switchTab('editor');
-          showToast(`Recorded ${recordedEvents.length} action(s) into YAML.`);
+          switchTab('flow');
+          showToast(`Recorded ${recordedEvents.length} action(s) into Visual Flow.`);
         } else {
           showToast('Recording stopped (no actions captured).', 'err');
         }
@@ -1000,8 +1000,8 @@
           chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
           refreshScenarioDropdown();
           updateEditorGutter();
-          switchTab('editor');
-          showToast(`Recorded ${recordedEvents.length} action(s) into YAML.`);
+          switchTab('flow');
+          showToast(`Recorded ${recordedEvents.length} action(s) into Visual Flow.`);
         } else {
           showToast('Recording stopped (no actions captured).', 'err');
         }
@@ -1046,11 +1046,14 @@
         container: flowCanvas,
         onYamlChange: (newYaml) => {
           syncingFromFlow = true;
-          yamlEditor.value = newYaml;
-          saveYaml();
-          refreshScenarioDropdown();
-          updateEditorGutter();
-          syncingFromFlow = false;
+          try {
+            yamlEditor.value = newYaml;
+            chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+            refreshScenarioDropdown();
+            updateEditorGutter();
+          } finally {
+            syncingFromFlow = false;
+          }
         },
         onTestLocator: async (locators, nth) => {
           await refreshActiveTab();
