@@ -645,7 +645,7 @@ scenarios:
   const pw = Core.exportToPlaywright(parsed);
   assert.strictEqual(pw.ok, true);
   assert.ok(pw.code.includes('await page.locator(".card button.detail").count()'));
-  assert.ok(pw.code.includes('.nth(loop_index - 1).click()'));
+  assert.ok(pw.code.includes('.nth(Number(loop_index) - 1).click()'));
 });
 
 
@@ -691,7 +691,7 @@ scenarios:
   assert.ok(pw.code.includes('.last()'), 'Case-insensitive LAST should emit .last()');
   // Outer click after inner loop must reference outer loop_index, NOT inner loop_index_2
   const closeLine = pw.code.split('\n').find((l) => l.includes('.card-close'));
-  assert.ok(closeLine && closeLine.includes('.nth(loop_index - 1)'), `Outer step should restore loop_index, got: ${closeLine}`);
+  assert.ok(closeLine && closeLine.includes('.nth(Number(loop_index) - 1)'), `Outer step should restore loop_index, got: ${closeLine}`);
 });
 
 console.log(`\nResult: ${passed} passed, ${failed} failed.`);

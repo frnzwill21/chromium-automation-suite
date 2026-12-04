@@ -990,7 +990,7 @@ scenarios:
       else if (/^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.test(rawNth)) {
         const vk = rawNth.slice(2, -1);
         const mapped = varMap.get(vk) || vk;
-        locExpr += `.nth(${mapped} - 1)`;
+        locExpr += `.nth(Number(${mapped}) - 1)`;
       } else if (Number.isFinite(Number(rawNth)) && Number(rawNth) >= 1) {
         locExpr += `.nth(${Math.floor(Number(rawNth)) - 1})`;
       }

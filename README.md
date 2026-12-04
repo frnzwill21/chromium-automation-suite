@@ -10,7 +10,7 @@ A monorepo suite of two tightly integrated **Manifest V3 Chromium extensions** s
 | Extension | Directory | Current Version | Release Tag |
 | :--- | :--- | :--- | :--- |
 | **Re:Collector** | [`html-extractor/`](html-extractor/) | `v3.3.1` | `recollector-v3.3.1` |
-| **Re:Play** | [`yaml-automator/`](yaml-automator/) | `v4.4.0` | `replay-v4.4.0` |
+| **Re:Play** | [`yaml-automator/`](yaml-automator/) | `v4.6.2` | `replay-v4.6.2` |
 
 ---
 
@@ -23,11 +23,11 @@ Zero-leak offline web archiver, multi-page site crawler, and AI/automation extra
 - **Interactive State & Popup Harvester**: Auto-scroll lazy hydrator + safe trigger probing with offline UI shim replay.
 - **AI & Automation Formats**: Full DOM HTML, Sanitized Clean HTML (**DOMPurify**), Article Markdown (**Defuddle** + **Readability** + **Turndown**), ARIA Snapshot YAML, Page Metadata JSON, and Interactive Element Picker (**@medv/finder** + XPath + Re:Play YAML handoff).
 
-### 2. Re:Play (`yaml-automator/` — v4.4.0)
+### 2. Re:Play (`yaml-automator/` — v4.6.2)
 Side Panel browser automation studio powered by **[js-yaml](https://github.com/nodeca/js-yaml)** and **RePlayCore**:
 - **Re:Play Studio UI**: Synchronized line-number YAML editor, **Re:Collector** clipboard & external handoff bridge, Data & Vars tabs, and Midnight Slate / Daylight Paper themes.
 - **Hardened Automation Engine**: Unified Shadow DOM piercing, Name/ARIA/CSS/XPath/Text locators, Radix/React-compatible events, cross-frame `<iframe>` execution, and password-masking interactive recorder.
-- **Control Flow & Data-Driven Runs**: `ifVisible` / `ifExists`, `continueOnError`, `storeVar`, `waitForNetworkIdle`, batch CSV/JSON loops, auto-retry, and failure screenshots.
+- **Control Flow, Native Loops & Smart Element Matching**: `ifVisible` / `ifExists`, `repeat`, `whileVisible`, `forEach`, `forEachElement` + `nth`/`index` (`1`-based or `"last"`), `0 = ∞` infinite loop mode, `continueOnError`, `storeVar`, `waitForNetworkIdle`, batch CSV/JSON loops, auto-retry, and failure screenshots.
 - **Self-Healing, Trace & Scheduling**: Specific Self-Healing CSS locators (filtering unstable React IDs), Playwright script export, interactive Trace HTML reports, and `chrome.alarms` scheduled runs with webhook export.
 
 ---
@@ -37,7 +37,7 @@ Side Panel browser automation studio powered by **[js-yaml](https://github.com/n
 ```text
 chromium-automation-suite/
 ├── html-extractor/      # Re:Collector extension (v3.3.1)
-├── yaml-automator/      # Re:Play extension (v4.4.0)
+├── yaml-automator/      # Re:Play extension (v4.6.2)
 ├── examples/            # Sample Taurus/Re:Play YAML workflows
 ├── scripts/             # Helper & vendor scripts
 └── README.md
@@ -67,7 +67,7 @@ chromium-automation-suite/
 node --test html-extractor/tests/extractor.test.mjs html-extractor/tests/intensive.test.mjs
 
 # Re:Play tests
-node --test yaml-automator/tests/*.test.mjs
+node yaml-automator/tests/replay.test.js && node yaml-automator/tests/dom-integration.test.js
 ```
 
 ## Example Workflow
@@ -85,8 +85,9 @@ See [`examples/sample-workflow.yaml`](examples/sample-workflow.yaml) for a ready
 | [@medv/finder](https://github.com/antonmedv/finder) | Shortest unique CSS selector generator | MIT |
 | [js-yaml](https://github.com/nodeca/js-yaml) | YAML 1.2 parser & serializer | MIT |
 
-## What's New in Re:Collector v3.3.1 & Re:Play v4.4.0
+## What's New in Re:Collector v3.3.1 & Re:Play v4.6.2
 - **1-Click Direct Handoff (`Re:Collector → Re:Play`):** Send captured interactive flows directly from Re:Collector to Re:Play via Extension ID pairing (plus smart clipboard fallback).
 - **Full-Interaction Smart Recorder:** Auto-inserts `waitForVisible` + `retry: 1` for expandable/popup clicks (`[aria-expanded]`, `[aria-haspopup]`, `[data-state]`), plus **Smart Hover**, **Debounced Scroll**, **Drag-and-Drop**, and **`pauseForUser`** checkpoints for file uploads/CAPTCHA/2FA.
 - **Red-Team Hardened Security:** Visibility & destructive-action guards on Self-Healing locators, prototype-key denylist on CSV/JSON datasets, CSV formula-injection neutralization, 10s `AbortController` timeout on Webhooks, and Playwright `.spec.ts` export with dynamic `${var}` templates.
-- **Zero-Dependency CI:** All 89 automated tests across both extensions run directly on Node.js via GitHub Actions.
+- **Native Loops & Smart Element Iterator (`v4.5–v4.6`):** Added `repeat`, `whileVisible`, `forEach`, `forEachElement` (Shadow DOM + multi-match `Text`/`CSS`/`XPath`/`Name`), `nth`/`index` targeting across all actions, and `0 = ∞` infinite loop mode.
+- **Zero-Dependency CI:** All 101 automated tests across both extensions run directly on Node.js via GitHub Actions.
