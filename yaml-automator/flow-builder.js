@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * Re:Play v5.0.1 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
  * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
  * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
  * controls, and 1-click Smart Generalize to forEachElement.
@@ -25,7 +25,7 @@
     waitFor:            { label: 'Wait Exists',    cat: 'wait',   icon: '⌛', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
     waitForVisible:     { label: 'Wait Visible',   cat: 'wait',   icon: '👁', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
     waitForHidden:      { label: 'Wait Hidden',    cat: 'wait',   icon: '◌', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
-    waitForNetworkIdle: { label: 'Network Idle',   cat: 'wait',   icon: '⋯', hasLoc: false, valKey: 'idleTime', valLabel: 'Idle ms', placeholder: '500ms' },
+    waitForNetworkIdle: { label: 'Network Idle',   cat: 'wait',   icon: '⋯', hasLoc: false, valKey: 'quietMs', valLabel: 'Quiet ms', placeholder: '500ms' },
     pauseForUser:       { label: 'Manual Pause',   cat: 'wait',   icon: '✋', hasLoc: false, valKey: 'scalar', valLabel: 'Prompt message', placeholder: 'Complete CAPTCHA / 2FA then click Resume' },
     forEachElement:     { label: 'Loop Elements',  cat: 'loop',   icon: '⇶', hasLoc: true,  isLoop: true, valKey: 'maxItems', valLabel: 'Max items (0=all)', placeholder: '200' },
     repeat:             { label: 'Repeat N×',      cat: 'loop',   icon: '⟳', hasLoc: false, isLoop: true, valKey: 'times',    valLabel: 'Times (0 or infinite = ∞)', placeholder: '3' },
@@ -160,6 +160,9 @@
     }
 
     function ensureObjectParam(list, idx, type) {
+      if (typeof list[idx] === 'string' || !list[idx] || typeof list[idx] !== 'object') {
+        list[idx] = { [type]: {} };
+      }
       const cur = list[idx][type];
       if (cur && typeof cur === 'object' && !Array.isArray(cur)) return cur;
       const obj = {};

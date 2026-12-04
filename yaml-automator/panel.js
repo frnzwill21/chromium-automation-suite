@@ -234,6 +234,7 @@
     document.querySelectorAll('.tab-panel').forEach((p) => {
       p.classList.toggle('active', p.id === `tab-${tabName}`);
     });
+    if (tabName === 'flow') syncFlowFromYaml();
   }
 
   // --- Active Tab Tracking ---
@@ -258,7 +259,6 @@
   }
 
   function updateEditorGutter() {
-    syncFlowFromYaml();
     if (!editorGutter) return;
     const count = Math.max(1, yamlEditor.value.split('\n').length);
     const nums = [];

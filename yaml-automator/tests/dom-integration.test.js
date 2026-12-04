@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.0 — Real DOM Integration Test Suite
+ * Re:Play v5.0.1 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v5.0.0 DOM Integration Test Suite ===');
+console.log('=== Re:Play v5.0.1 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();
@@ -344,7 +344,7 @@ test('Text locator counts and targets multiple identical text elements via count
 });
 
 
-test('v5.0.0 click interactionMode supports native, js, and dblclick strategies', () => {
+test('v5.0.1 click interactionMode supports native, js, and dblclick strategies', () => {
   const { exec, els } = createSandbox();
   const rNative = exec('click', { locators: [{ ID: 'open-menu' }], interactionMode: 'native' });
   assert.strictEqual(rNative.ok, true);
@@ -360,6 +360,19 @@ test('v5.0.0 click interactionMode supports native, js, and dblclick strategies'
   const rJs = exec('click', { locators: [{ ID: 'open-menu' }], interactionMode: 'js' });
   assert.strictEqual(rJs.ok, true);
   assert.ok(els.radixBtnEl.events.some((e) => e.type === 'click'), 'js mode must dispatch MouseEvent click');
+});
+
+
+test('v5.0.1 scrollBehavior none skips scrollIntoView on select and click', () => {
+  const { exec, els } = createSandbox();
+  let scrolled = 0;
+  els.selectEl.scrollIntoView = () => { scrolled++; };
+  els.radixBtnEl.scrollIntoView = () => { scrolled++; };
+  const r1 = exec('select', { locators: [{ ID: 'grade-select' }], value: 'A', scrollBehavior: 'none' });
+  const r2 = exec('click', { locators: [{ ID: 'open-menu' }], scrollBehavior: 'none' });
+  assert.strictEqual(r1.ok, true);
+  assert.strictEqual(r2.ok, true);
+  assert.strictEqual(scrolled, 0, 'scrollBehavior: none must skip scrollIntoView on all actions');
 });
 
 console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);

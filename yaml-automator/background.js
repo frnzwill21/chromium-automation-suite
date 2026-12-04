@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.0.1 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -116,13 +116,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.0.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.0.1' });
   });
   return true;
 });
 
 
-// --- v5.0.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.0.1: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -932,7 +932,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
   }
 
   if (type === 'pauseFor') {
-    const ms = parseDurationMs(param, 1000);
+    const ms = parseDurationMs((param && typeof param === 'object') ? (param.duration ?? param.ms) : param, 1000);
     sendLog(`${prefix} ${ms}ms`, 'info');
     const ok = await interruptibleSleep(ms);
     if (!ok) throw new Error('Aborted');
@@ -971,7 +971,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
 
   // Smart Network Idle Wait (interruptible quiet-window monitor via PerformanceResourceTiming)
   if (type === 'waitForNetworkIdle') {
-    const quietMs = parseDurationMs(param?.quietMs ?? param?.quiet, 500);
+    const quietMs = parseDurationMs(param?.quietMs ?? param?.quiet ?? param?.idleTime, 500);
     const timeoutMs = parseDurationMs(param?.timeout, 10000);
     sendLog(`${prefix} (quiet ${quietMs}ms, timeout ${timeoutMs}ms)...`, 'info');
     const deadline = Date.now() + timeoutMs;
@@ -1393,6 +1393,13 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   const locs = extractLocators(param);
 
   const nthArg = (param && typeof param === 'object') ? (param.nth ?? param.index ?? null) : null;
+  const scrollMode = String(param?.scrollBehavior || 'instant').toLowerCase();
+  function scrollTarget(node) {
+    if (scrollMode === 'none') return;
+    if (typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ behavior: scrollMode === 'smooth' ? 'smooth' : 'instant', block: 'center' });
+    }
+  }
 
   if (actionType === 'countElements') {
     const all = findAllElementsDeep(locs);
@@ -1407,7 +1414,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   if (actionType === 'highlight') {
     const el = findElementDeep(locs, nthArg);
     if (!el) return { ok: false, error: 'Element not found for given locators.' };
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    scrollTarget(el);
     const prevOutline = el.style.outline;
     const prevOffset = el.style.outlineOffset;
     const prevTransition = el.style.transition;
@@ -1459,7 +1466,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     }
     const el = findElementDeep(locs);
     if (!el) return { ok: false, error: 'Element for scrollTo not found.' };
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    scrollTarget(el);
     return { ok: true, detail: `<${el.tagName.toLowerCase()}>` };
   }
 
@@ -1470,7 +1477,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     const dstEl = findElementDeep(dstLocs);
     if (!srcEl) return { ok: false, error: 'dragAndDrop source element not found.' };
     if (!dstEl) return { ok: false, error: 'dragAndDrop target element not found.' };
-    if (typeof srcEl.scrollIntoView === 'function') srcEl.scrollIntoView({ behavior: 'instant', block: 'center' });
+    scrollTarget(srcEl);
     const dt = typeof DataTransfer === 'function' ? new DataTransfer() : { data: {}, setData(k,v){this.data[k]=v;}, getData(k){return this.data[k]||'';} };
     const mkDrag = (t) => {
       const ev = typeof DragEvent === 'function' ? new DragEvent(t, { bubbles: true, cancelable: true, composed: true, dataTransfer: dt }) : new Event(t, { bubbles: true, cancelable: true, composed: true });
@@ -1491,7 +1498,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v5.0.0: Self-Healing Semantic Locator Fallback ---
+  // --- v5.0.1: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -1624,13 +1631,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
   const withHeal = (res) => (healMeta ? { ...res, ...healMeta } : res);
 
-  const scrollMode = String(param?.scrollBehavior || 'instant').toLowerCase();
-  function scrollTarget(node) {
-    if (scrollMode === 'none') return;
-    if (typeof node.scrollIntoView === 'function') {
-      node.scrollIntoView({ behavior: scrollMode === 'smooth' ? 'smooth' : 'instant', block: 'center' });
-    }
-  }
+
 
   if (actionType === 'click') {
     scrollTarget(el);
@@ -1704,7 +1705,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
   if (actionType === 'clear') {
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    scrollTarget(el);
     if (typeof el.focus === 'function') el.focus();
     if (el.isContentEditable) el.textContent = '';
     else setNativeValue(el, '');
@@ -1715,7 +1716,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
 
   if (actionType === 'select') {
     const targetVal = String(param?.value ?? param?.option ?? param?.text ?? '');
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    scrollTarget(el);
     if (el.tagName === 'SELECT') {
       let chosen = targetVal;
       const opts = Array.from(el.options || []);
@@ -1734,7 +1735,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
 
   if (actionType === 'check' || actionType === 'uncheck') {
     const wantChecked = actionType === 'check';
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    scrollTarget(el);
     if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) {
       if (Boolean(el.checked) !== wantChecked) el.click();
       return withHeal({ ok: true, detail: wantChecked ? 'checked' : 'unchecked' });
@@ -1750,7 +1751,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
   if (actionType === 'hover') {
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    scrollTarget(el);
     const common = { bubbles: true, cancelable: true, composed: true, view: window };
     if (typeof PointerEvent === 'function') {
       el.dispatchEvent(new PointerEvent('pointerover', { ...common, pointerId: 1, pointerType: 'mouse' }));
