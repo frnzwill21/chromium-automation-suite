@@ -36,6 +36,63 @@
   const btnSaveYaml = $('btnSaveYaml');
   const btnLoadYaml = $('btnLoadYaml');
   const btnExportPw = $('btnExportPw');
+  const flowCanvas = $('flowCanvas');
+  const btnFlowExpandAll = $('btnFlowExpandAll');
+  const btnFlowExportPw = $('btnFlowExportPw');
+  const btnToggleControls = $('btnToggleControls');
+  const controlsDrawer = $('controlsDrawer');
+  const ctrlSummaryLabel = $('ctrlSummaryLabel');
+  const btnResetControls = $('btnResetControls');
+  const ctrlStepDelay = $('ctrlStepDelay');
+  const ctrlJitter = $('ctrlJitter');
+  const ctrlInteractionMode = $('ctrlInteractionMode');
+  const ctrlTypingDelay = $('ctrlTypingDelay');
+  const ctrlScrollBehavior = $('ctrlScrollBehavior');
+  const ctrlOnError = $('ctrlOnError');
+
+  let flowBuilder = null;
+  let syncingFromFlow = false;
+
+  function getRunControls() {
+    return {
+      stepDelayMs: Math.max(0, Math.min(30000, parseInt(ctrlStepDelay?.value, 10) || 0)),
+      jitterPct: Math.max(0, Math.min(50, parseInt(ctrlJitter?.value, 10) || 0)),
+      interactionMode: ctrlInteractionMode?.value || 'auto',
+      typingDelayMs: Math.max(0, Math.min(500, parseInt(ctrlTypingDelay?.value, 10) || 0)),
+      scrollBehavior: ctrlScrollBehavior?.value || 'instant',
+      onError: ctrlOnError?.value || 'stop'
+    };
+  }
+
+  function updateControlsSummary() {
+    if (!ctrlSummaryLabel) return;
+    const c = getRunControls();
+    const modeLbl = c.interactionMode === 'auto' ? 'Auto' : c.interactionMode.toUpperCase();
+    const paceLbl = c.stepDelayMs > 0 ? `${c.stepDelayMs}ms${c.jitterPct ? '±' : ''}` : '0ms';
+    const typeLbl = c.typingDelayMs > 0 ? ` · ${c.typingDelayMs}ms/ch` : '';
+    ctrlSummaryLabel.textContent = `${paceLbl} · ${modeLbl}${typeLbl}`;
+  }
+
+  function saveRunControls() {
+    updateControlsSummary();
+    chrome.storage?.local?.set?.({ [STORAGE_KEYS.CONTROLS]: getRunControls() });
+  }
+
+  function applyRunControlsUI(cfg) {
+    const c = cfg || {};
+    if (ctrlStepDelay) ctrlStepDelay.value = String(c.stepDelayMs ?? 0);
+    if (ctrlJitter) ctrlJitter.value = String(c.jitterPct ?? 0);
+    if (ctrlInteractionMode) ctrlInteractionMode.value = c.interactionMode || 'auto';
+    if (ctrlTypingDelay) ctrlTypingDelay.value = String(c.typingDelayMs ?? 0);
+    if (ctrlScrollBehavior) ctrlScrollBehavior.value = c.scrollBehavior || 'instant';
+    if (ctrlOnError) ctrlOnError.value = c.onError || 'stop';
+    updateControlsSummary();
+  }
+
+  function syncFlowFromYaml() {
+    if (!flowBuilder || syncingFromFlow) return;
+    flowBuilder.loadFromYaml(yamlEditor.value, scenarioSelect?.value || '__ALL__');
+  }
   const btnExportTrace = $('btnExportTrace');
   const resumeCard = $('resumeCard');
   const resumeText = $('resumeText');
@@ -98,7 +155,8 @@
     THEME: 'replay_theme',
     VARS: 'replay_runtime_vars',
     REFS: 'replay_external_refs',
-    HANDOFF: 'replay_pending_handoff'
+    HANDOFF: 'replay_pending_handoff',
+    CONTROLS: 'replay_run_controls'
   };
 
   // --- Utilities ---
@@ -200,6 +258,7 @@
   }
 
   function updateEditorGutter() {
+    syncFlowFromYaml();
     if (!editorGutter) return;
     const count = Math.max(1, yamlEditor.value.split('\n').length);
     const nums = [];
@@ -676,14 +735,17 @@
     progressStepLabel.textContent = 'Starting…';
     progressCounter.textContent = `0 / ${compiled.totalSteps}`;
     progressFill.style.width = '0%';
-    switchTab('console');
+    flowBuilder?.clearStatuses?.();
+    const activeTabBtn = document.querySelector('.tab-btn.active');
+    if (activeTabBtn?.dataset?.tab !== 'flow') switchTab('console');
 
     chrome.runtime.sendMessage({
       type: 'START_AUTOMATION',
       runs: compiled.runs,
       tabId: activeTabId,
       continueOnRowError: Boolean(chkContinueRowErr?.checked),
-      infiniteLoop: datasetRows.length === 0 && parseInt(runRepeatInput?.value, 10) === 0
+      infiniteLoop: datasetRows.length === 0 && parseInt(runRepeatInput?.value, 10) === 0,
+      controls: getRunControls()
     });
   });
 
@@ -705,7 +767,7 @@
     progressFill.style.width = `${Math.round(((stepCursor + 1) / steps.length) * 100)}%`;
 
     chrome.runtime.sendMessage(
-      { type: 'RUN_SINGLE_STEP', action: step, tabId: activeTabId, resetSession: stepCursor === 0 },
+      { type: 'RUN_SINGLE_STEP', action: step, tabId: activeTabId, resetSession: stepCursor === 0, controls: getRunControls() },
       (res) => {
         isRunning = false;
         updateStatusUI();
@@ -877,6 +939,11 @@
       progressCounter.textContent = `${current} / ${msg.grandTotal}`;
       const pct = Math.round(((msg.globalIndex + (msg.status === 'running' ? 0.35 : 0)) / Math.max(1, msg.grandTotal)) * 100);
       progressFill.style.width = `${Math.min(100, pct)}%`;
+      flowBuilder?.setStepStatus?.(msg.stepIndex, msg.status, {
+        durationMs: msg.durationMs,
+        healed: msg.healed,
+        error: msg.error
+      });
     } else if (msg.type === 'EXTRACTED_DATA' && msg.row) {
       extractedRows.push(msg.row);
       renderDataTable();
@@ -972,8 +1039,49 @@
       chrome.storage?.local?.remove?.(STORAGE_KEYS.HANDOFF);
     }
 
+    applyRunControlsUI(stored[STORAGE_KEYS.CONTROLS]);
+
+    if (flowCanvas && window.RePlayFlowBuilder) {
+      flowBuilder = window.RePlayFlowBuilder.createFlowBuilder({
+        container: flowCanvas,
+        onYamlChange: (newYaml) => {
+          syncingFromFlow = true;
+          yamlEditor.value = newYaml;
+          saveYaml();
+          refreshScenarioDropdown();
+          updateEditorGutter();
+          syncingFromFlow = false;
+        },
+        onTestLocator: async (locators, nth) => {
+          await refreshActiveTab();
+          chrome.runtime.sendMessage({ type: 'HIGHLIGHT_LOCATORS', locators, nth, tabId: activeTabId }, (res) => {
+            if (res?.ok) showToast('Element highlighted on active page!');
+            else showToast(res?.error || 'Element not found on active page.', 'err');
+          });
+        },
+        onNotify: (msg, level) => showToast(msg, level === 'error' ? 'err' : 'ok')
+      });
+    }
+
+    btnToggleControls?.addEventListener('click', () => {
+      const open = controlsDrawer.classList.toggle('hidden') === false;
+      btnToggleControls.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    [ctrlStepDelay, ctrlJitter, ctrlInteractionMode, ctrlTypingDelay, ctrlScrollBehavior, ctrlOnError].forEach((el) => {
+      el?.addEventListener('change', saveRunControls);
+    });
+    btnResetControls?.addEventListener('click', () => {
+      applyRunControlsUI({ stepDelayMs: 0, jitterPct: 0, interactionMode: 'auto', typingDelayMs: 0, scrollBehavior: 'instant', onError: 'stop' });
+      saveRunControls();
+      showToast('Execution controls reset to defaults.');
+    });
+    btnFlowExpandAll?.addEventListener('click', () => switchTab('editor'));
+    btnFlowExportPw?.addEventListener('click', () => btnExportPw?.click());
+    scenarioSelect?.addEventListener('change', () => syncFlowFromYaml());
+
     refreshScenarioDropdown();
     updateEditorGutter();
+    syncFlowFromYaml();
     renderVarsList();
     renderDataTable();
     updateDatasetUI();

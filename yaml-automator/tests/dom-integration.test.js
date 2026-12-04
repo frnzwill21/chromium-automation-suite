@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.6.2 — Real DOM Integration Test Suite
+ * Re:Play v5.0.0 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.6.2 DOM Integration Test Suite ===');
+console.log('=== Re:Play v5.0.0 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();
@@ -341,6 +341,25 @@ test('Text locator counts and targets multiple identical text elements via count
   const r2 = exec('click', { locators: [{ Text: 'Detail' }], nth: 2 });
   assert.strictEqual(r2.ok, true);
   assert.ok(els.selectEl.events.some((e) => e.type === 'native_click'), 'Text nth: 2 should click 2nd matching element');
+});
+
+
+test('v5.0.0 click interactionMode supports native, js, and dblclick strategies', () => {
+  const { exec, els } = createSandbox();
+  const rNative = exec('click', { locators: [{ ID: 'open-menu' }], interactionMode: 'native' });
+  assert.strictEqual(rNative.ok, true);
+  assert.ok(els.radixBtnEl.events.some((e) => e.type === 'native_click'));
+  assert.ok(!els.radixBtnEl.events.some((e) => e.type === 'pointerdown'), 'native mode should skip pointerdown');
+
+  els.radixBtnEl.events.length = 0;
+  const rDbl = exec('click', { locators: [{ ID: 'open-menu' }], interactionMode: 'dblclick' });
+  assert.strictEqual(rDbl.ok, true);
+  assert.ok(els.radixBtnEl.events.some((e) => e.type === 'dblclick'), 'dblclick mode must dispatch dblclick event');
+
+  els.radixBtnEl.events.length = 0;
+  const rJs = exec('click', { locators: [{ ID: 'open-menu' }], interactionMode: 'js' });
+  assert.strictEqual(rJs.ok, true);
+  assert.ok(els.radixBtnEl.events.some((e) => e.type === 'click'), 'js mode must dispatch MouseEvent click');
 });
 
 console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);

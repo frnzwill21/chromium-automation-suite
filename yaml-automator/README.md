@@ -1,4 +1,4 @@
-# Re:Play (v4.6.2)
+# Re:Play (v5.0.0)
 
 **Re:Play** is a Manifest V3 Chromium Side Panel YAML Automation Studio built to pair seamlessly with **Re:Collector**.
 

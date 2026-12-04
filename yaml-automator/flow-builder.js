@@ -1,0 +1,702 @@
+/**
+ * Re:Play v5.0.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
+ * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
+ * controls, and 1-click Smart Generalize to forEachElement.
+ */
+(function (root) {
+  'use strict';
+
+  const ACTION_META = {
+    go:                 { label: 'Navigate',       cat: 'nav',    icon: '↗', hasLoc: false, valKey: 'scalar', valLabel: 'URL', placeholder: 'https://example.com' },
+    reload:             { label: 'Reload Page',    cat: 'nav',    icon: '↻', hasLoc: false },
+    goBack:             { label: 'Go Back',        cat: 'nav',    icon: '←', hasLoc: false },
+    click:              { label: 'Click',          cat: 'act',    icon: '◎', hasLoc: true,  hasMode: true },
+    type:               { label: 'Type Text',      cat: 'act',    icon: '⌨', hasLoc: true,  valKey: 'text',   valLabel: 'Text to type', placeholder: 'Hello or ${VAR}', hasTyping: true },
+    clear:              { label: 'Clear Field',    cat: 'act',    icon: '⌫', hasLoc: true },
+    select:             { label: 'Select Option',  cat: 'act',    icon: '▾', hasLoc: true,  valKey: 'value',  valLabel: 'Option value or label', placeholder: '5' },
+    check:              { label: 'Check Box',      cat: 'act',    icon: '☑', hasLoc: true },
+    uncheck:            { label: 'Uncheck Box',    cat: 'act',    icon: '☐', hasLoc: true },
+    hover:              { label: 'Hover',          cat: 'act',    icon: '⌖', hasLoc: true },
+    scrollTo:           { label: 'Scroll To',      cat: 'act',    icon: '↕', hasLoc: true },
+    dragAndDrop:        { label: 'Drag & Drop',    cat: 'act',    icon: '⇄', hasLoc: false },
+    pressKey:           { label: 'Press Key',      cat: 'act',    icon: '⏎', hasLoc: false, valKey: 'key',    valLabel: 'Key name', placeholder: 'Enter / Escape / Tab' },
+    pauseFor:           { label: 'Wait / Delay',   cat: 'wait',   icon: '⏱', hasLoc: false, valKey: 'scalar', valLabel: 'Duration', placeholder: '500ms or 2s' },
+    waitFor:            { label: 'Wait Exists',    cat: 'wait',   icon: '⌛', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
+    waitForVisible:     { label: 'Wait Visible',   cat: 'wait',   icon: '👁', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
+    waitForHidden:      { label: 'Wait Hidden',    cat: 'wait',   icon: '◌', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
+    waitForNetworkIdle: { label: 'Network Idle',   cat: 'wait',   icon: '⋯', hasLoc: false, valKey: 'idleTime', valLabel: 'Idle ms', placeholder: '500ms' },
+    pauseForUser:       { label: 'Manual Pause',   cat: 'wait',   icon: '✋', hasLoc: false, valKey: 'scalar', valLabel: 'Prompt message', placeholder: 'Complete CAPTCHA / 2FA then click Resume' },
+    forEachElement:     { label: 'Loop Elements',  cat: 'loop',   icon: '⇶', hasLoc: true,  isLoop: true, valKey: 'maxItems', valLabel: 'Max items (0=all)', placeholder: '200' },
+    repeat:             { label: 'Repeat N×',      cat: 'loop',   icon: '⟳', hasLoc: false, isLoop: true, valKey: 'times',    valLabel: 'Times (0 or infinite = ∞)', placeholder: '3' },
+    whileVisible:       { label: 'While Visible',  cat: 'loop',   icon: '∞', hasLoc: true,  isLoop: true, valKey: 'maxIterations', valLabel: 'Max iterations (0=∞)', placeholder: '15' },
+    forEach:            { label: 'For Each List',  cat: 'loop',   icon: '☰', hasLoc: false, isLoop: true, valKey: 'as',       valLabel: 'Variable name', placeholder: 'item' },
+    ifVisible:          { label: 'If Visible',     cat: 'branch', icon: '◇', hasLoc: true,  isBranch: true },
+    ifExists:           { label: 'If Exists',      cat: 'branch', icon: '◇', hasLoc: true,  isBranch: true },
+    extractText:        { label: 'Extract Text',   cat: 'data',   icon: '⤓', hasLoc: true,  valKey: 'saveAs', valLabel: 'Save as key', placeholder: 'title' },
+    storeVar:           { label: 'Store Variable', cat: 'data',   icon: '$', hasLoc: false, valKey: 'value',  valLabel: 'Value', placeholder: 'value' },
+    assertText:         { label: 'Assert Text',    cat: 'data',   icon: '✓', hasLoc: true,  valKey: 'text',   valLabel: 'Expected text', placeholder: 'Success' },
+    assertVisible:      { label: 'Assert Visible', cat: 'data',   icon: '✓', hasLoc: true },
+    assertUrl:          { label: 'Assert URL',     cat: 'data',   icon: '✓', hasLoc: false, valKey: 'scalar', valLabel: 'Expected URL substring', placeholder: '/dashboard' },
+    highlight:          { label: 'Highlight',      cat: 'act',    icon: '✦', hasLoc: true }
+  };
+
+  const QUICK_STEP_TEMPLATES = {
+    click:          () => ({ click: { locators: [{ CSS: 'button.submit' }] } }),
+    type:           () => ({ type: { locators: [{ CSS: 'input[type="text"]' }], text: 'Hello' } }),
+    select:         () => ({ select: { locators: [{ CSS: 'select' }], value: '1' } }),
+    pauseFor:       () => ({ pauseFor: '500ms' }),
+    waitForVisible: () => ({ waitForVisible: { locators: [{ CSS: '.loaded' }], timeout: '10s' } }),
+    forEachElement: () => ({
+      forEachElement: {
+        locators: [{ CSS: 'button.item' }],
+        actions: [{ click: { locators: [{ CSS: 'button.item' }], nth: '${loop_index}' } }, { pauseFor: '200ms' }]
+      }
+    }),
+    repeat:         () => ({ repeat: { times: 3, actions: [{ click: { locators: [{ CSS: 'button.next' }] } }, { pauseFor: '300ms' }] } }),
+    ifVisible:      () => ({ ifVisible: { locators: [{ CSS: '.modal' }], then: [{ pressKey: 'Escape' }] } }),
+    extractText:    () => ({ extractText: { locators: [{ CSS: 'h1' }], saveAs: 'heading' } }),
+    pauseForUser:   () => ({ pauseForUser: 'Finish manual action, then click Resume' }),
+    go:             () => ({ go: 'https://example.com' })
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function getActionEntry(rawAction) {
+    if (typeof rawAction === 'string') return { type: rawAction, param: null };
+    if (!rawAction || typeof rawAction !== 'object') return null;
+    const keys = Object.keys(rawAction);
+    if (keys.length === 0) return null;
+    const type = keys[0];
+    return { type, param: rawAction[type] };
+  }
+
+  function getPrimaryLocator(param) {
+    if (!param) return { kind: 'CSS', value: '' };
+    if (typeof param === 'string') return { kind: 'CSS', value: param };
+    if (Array.isArray(param.locators) && param.locators.length > 0 && param.locators[0] && typeof param.locators[0] === 'object') {
+      const first = param.locators[0];
+      const kind = Object.keys(first)[0] || 'CSS';
+      return { kind, value: String(first[kind] ?? '') };
+    }
+    if (param.ref) return { kind: 'ref', value: String(param.ref) };
+    return { kind: 'CSS', value: '' };
+  }
+
+  function summarizeStep(type, param) {
+    const meta = ACTION_META[type] || { label: type, cat: 'act', icon: '•' };
+    if (type === 'go') return String(typeof param === 'string' ? param : (param?.url || ''));
+    if (type === 'pauseFor') return String(typeof param === 'object' ? (param?.duration || '500ms') : (param || '500ms'));
+    if (type === 'pauseForUser') return String(typeof param === 'object' ? (param?.message || 'Manual checkpoint') : (param || 'Manual checkpoint'));
+    if (type === 'pressKey') return String(typeof param === 'object' ? (param?.key || 'Enter') : (param || 'Enter'));
+    if (type === 'repeat') {
+      const t = param?.times ?? param?.count ?? 1;
+      return `${(t === 0 || String(t).toLowerCase() === 'infinite') ? '∞' : t + '×'} (${(param?.actions || []).length} steps)`;
+    }
+    if (type === 'forEach') return `as $${param?.as || 'item'} (${(param?.items || []).length} items)`;
+    if (type === 'forEachElement') {
+      const loc = getPrimaryLocator(param);
+      return `${loc.value || '(no selector)'} · ${(param?.actions || []).length} steps`;
+    }
+    if (type === 'whileVisible') {
+      const loc = getPrimaryLocator(param);
+      return `${loc.value || '(no selector)'}`;
+    }
+    if (type === 'storeVar') return `${param?.name || 'var'} = "${param?.value ?? ''}"`;
+    if (type === 'assertUrl') return String(typeof param === 'string' ? param : (param?.contains || param?.url || ''));
+    const loc = getPrimaryLocator(param);
+    if (type === 'type') return `"${String(param?.text ?? param?.value ?? '').slice(0, 28)}" → ${loc.value}`;
+    if (type === 'select') return `"${String(param?.value ?? param?.option ?? '')}" → ${loc.value}`;
+    if (type === 'extractText') return `${param?.saveAs || param?.key || 'value'} ← ${loc.value}`;
+    return loc.value || meta.label;
+  }
+
+  function createFlowBuilder({ container, onYamlChange, onTestLocator, onNotify }) {
+    let currentDoc = null;
+    let currentScenarioName = null;
+    let currentReqIdx = 0;
+    let expandedKeys = new Set();
+    let stepStatuses = new Map(); // top-level stepIndex -> { status, durationMs, healed, error }
+    let dragSourcePath = null;
+
+    function getTargetActionsList(doc, scenarioFilter) {
+      if (!doc || typeof doc !== 'object') return null;
+      if (doc.scenarios && typeof doc.scenarios === 'object') {
+        const names = Object.keys(doc.scenarios);
+        if (names.length === 0) return null;
+        const chosen = (scenarioFilter && scenarioFilter !== '__ALL__' && doc.scenarios[scenarioFilter])
+          ? scenarioFilter
+          : names[0];
+        currentScenarioName = chosen;
+        const sc = doc.scenarios[chosen];
+        if (sc && Array.isArray(sc.requests) && sc.requests.length > 0) {
+          currentReqIdx = 0;
+          if (!Array.isArray(sc.requests[0].actions)) sc.requests[0].actions = [];
+          return sc.requests[0].actions;
+        }
+      }
+      if (Array.isArray(doc.actions)) return doc.actions;
+      return null;
+    }
+
+    function commitDoc() {
+      if (!currentDoc || !root.jsyaml) return;
+      try {
+        const yamlStr = root.jsyaml.dump(currentDoc, {
+          indent: 2,
+          lineWidth: 140,
+          noRefs: true,
+          quotingType: '"'
+        });
+        if (typeof onYamlChange === 'function') onYamlChange(yamlStr);
+      } catch (err) {
+        if (typeof onNotify === 'function') onNotify(`YAML sync error: ${err.message}`, 'error');
+      }
+    }
+
+    function ensureObjectParam(list, idx, type) {
+      const cur = list[idx][type];
+      if (cur && typeof cur === 'object' && !Array.isArray(cur)) return cur;
+      const obj = {};
+      if (type === 'go') obj.url = String(cur || '');
+      else if (type === 'pauseFor') obj.duration = String(cur || '500ms');
+      else if (type === 'pressKey') obj.key = String(cur || 'Enter');
+      else if (type === 'pauseForUser') obj.message = String(cur || 'Paused for user');
+      else if (type === 'assertUrl') obj.contains = String(cur || '');
+      else if (typeof cur === 'string' && cur.trim()) obj.locators = [{ CSS: cur.trim() }];
+      list[idx][type] = obj;
+      return obj;
+    }
+
+    function renderList(list, parentPath, depth = 0) {
+      const wrap = el('div', depth === 0 ? 'flow-list' : 'flow-sublist');
+
+      list.forEach((rawAction, idx) => {
+        const entry = getActionEntry(rawAction);
+        if (!entry) return;
+        const { type, param } = entry;
+        const meta = ACTION_META[type] || { label: type, cat: 'act', icon: '•', hasLoc: true };
+        const pathKey = parentPath ? `${parentPath}.${idx}` : `${idx}`;
+        const isExpanded = expandedKeys.has(pathKey);
+        const isDisabled = Boolean(param && typeof param === 'object' && param.disabled);
+        const liveStatus = depth === 0 ? stepStatuses.get(idx) : null;
+
+        const card = el('div', `flow-card cat-${meta.cat}${isExpanded ? ' expanded' : ''}${isDisabled ? ' is-disabled' : ''}${liveStatus ? ` status-${liveStatus.status}` : ''}`);
+        card.dataset.path = pathKey;
+        card.draggable = true;
+
+        // Drag-and-drop reorder within same list
+        card.addEventListener('dragstart', (e) => {
+          e.stopPropagation();
+          dragSourcePath = { list, idx };
+          card.classList.add('dragging');
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+        });
+        card.addEventListener('dragend', () => {
+          card.classList.remove('dragging');
+          dragSourcePath = null;
+        });
+        card.addEventListener('dragover', (e) => {
+          if (!dragSourcePath || dragSourcePath.list !== list || dragSourcePath.idx === idx) return;
+          e.preventDefault();
+          e.stopPropagation();
+          card.classList.add('drag-over');
+        });
+        card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+        card.addEventListener('drop', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          card.classList.remove('drag-over');
+          if (!dragSourcePath || dragSourcePath.list !== list || dragSourcePath.idx === idx) return;
+          const [moved] = list.splice(dragSourcePath.idx, 1);
+          list.splice(idx, 0, moved);
+          commitDoc();
+          rerender();
+        });
+
+        // Card Header (clickable to expand/collapse)
+        const head = el('div', 'flow-card-head');
+        const left = el('div', 'flow-card-left');
+        const stepBadge = el('span', 'flow-num', depth === 0 ? `${idx + 1}` : `${idx + 1}`);
+        const iconSpan = el('span', `flow-icon cat-${meta.cat}`, meta.icon);
+        const info = el('div', 'flow-info');
+        const titleRow = el('div', 'flow-title-row');
+        titleRow.appendChild(el('span', 'flow-action-name', meta.label));
+
+        // Micro control chips
+        if (param && typeof param === 'object') {
+          if (param.nth !== undefined && param.nth !== null && String(param.nth).trim() !== '') {
+            titleRow.appendChild(el('span', 'flow-chip chip-nth', `#${param.nth}`));
+          }
+          if (param.delayBefore || param.delayAfter) {
+            titleRow.appendChild(el('span', 'flow-chip chip-delay', `⏱ ${param.delayBefore || 0}/${param.delayAfter || 0}`));
+          }
+          if (param.interactionMode && param.interactionMode !== 'auto') {
+            titleRow.appendChild(el('span', 'flow-chip chip-mode', param.interactionMode));
+          }
+          if (param.typingDelay > 0) {
+            titleRow.appendChild(el('span', 'flow-chip chip-delay', `${param.typingDelay}ms/ch`));
+          }
+          if (param.retry > 0) {
+            titleRow.appendChild(el('span', 'flow-chip', `↻${param.retry}`));
+          }
+          if (isDisabled) {
+            titleRow.appendChild(el('span', 'flow-chip chip-off', 'OFF'));
+          }
+        }
+        if (liveStatus) {
+          const stTxt = liveStatus.status === 'running'
+            ? '● Running'
+            : liveStatus.status === 'passed'
+              ? `✓ ${liveStatus.durationMs ?? 0}ms${liveStatus.healed ? ' ✦' : ''}`
+              : liveStatus.status === 'skipped'
+                ? '⊘ Skipped'
+                : '✕ Failed';
+          titleRow.appendChild(el('span', `flow-chip chip-live-${liveStatus.status}`, stTxt));
+        }
+
+        info.appendChild(titleRow);
+        info.appendChild(el('div', 'flow-summary', summarizeStep(type, param)));
+        left.append(stepBadge, iconSpan, info);
+
+        // Quick action buttons
+        const acts = el('div', 'flow-card-acts');
+        const mkAct = (label, title, fn, cls = '') => {
+          const b = el('button', `flow-mini-btn ${cls}`.trim(), label);
+          b.type = 'button';
+          b.title = title;
+          b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+          return b;
+        };
+        if (idx > 0) {
+          acts.appendChild(mkAct('▲', 'Move up', () => {
+            const tmp = list[idx - 1]; list[idx - 1] = list[idx]; list[idx] = tmp;
+            commitDoc(); rerender();
+          }));
+        }
+        if (idx < list.length - 1) {
+          acts.appendChild(mkAct('▼', 'Move down', () => {
+            const tmp = list[idx + 1]; list[idx + 1] = list[idx]; list[idx] = tmp;
+            commitDoc(); rerender();
+          }));
+        }
+        acts.appendChild(mkAct(isDisabled ? '▶' : '⊘', isDisabled ? 'Enable step' : 'Skip/disable step', () => {
+          const obj = ensureObjectParam(list, idx, type);
+          obj.disabled = !obj.disabled;
+          if (!obj.disabled) delete obj.disabled;
+          commitDoc(); rerender();
+        }));
+        acts.appendChild(mkAct('⧉', 'Duplicate step', () => {
+          list.splice(idx + 1, 0, JSON.parse(JSON.stringify(rawAction)));
+          commitDoc(); rerender();
+        }));
+        acts.appendChild(mkAct('✕', 'Delete step', () => {
+          list.splice(idx, 1);
+          expandedKeys.delete(pathKey);
+          commitDoc(); rerender();
+        }, 'danger'));
+
+        head.append(left, acts);
+        head.addEventListener('click', () => {
+          if (expandedKeys.has(pathKey)) expandedKeys.delete(pathKey);
+          else expandedKeys.add(pathKey);
+          rerender();
+        });
+        card.appendChild(head);
+
+        // Expandable Full-Control Inline Inspector
+        if (isExpanded) {
+          const insp = el('div', 'flow-inspector');
+
+          // 1. Locator Row (if action targets an element)
+          if (meta.hasLoc) {
+            const loc = getPrimaryLocator(param);
+            const locRow = el('div', 'insp-row');
+            const kindSel = el('select', 'insp-select');
+            ['CSS', 'Name', 'ID', 'XPath', 'Text', 'ref'].forEach((k) => {
+              const opt = el('option', '', k);
+              opt.value = k;
+              if (loc.kind === k) opt.selected = true;
+              kindSel.appendChild(opt);
+            });
+            const locInput = el('input', 'insp-input');
+            locInput.type = 'text';
+            locInput.value = loc.value;
+            locInput.placeholder = 'Selector (e.g. button.save or select[name$=".impact"])';
+
+            const updateLoc = () => {
+              const obj = ensureObjectParam(list, idx, type);
+              const k = kindSel.value;
+              const v = locInput.value.trim();
+              if (k === 'ref') {
+                obj.ref = v;
+                delete obj.locators;
+              } else {
+                delete obj.ref;
+                if (!Array.isArray(obj.locators) || obj.locators.length === 0) obj.locators = [{ [k]: v }];
+                else obj.locators[0] = { [k]: v };
+              }
+              commitDoc();
+              // Update summary live without collapsing focus
+              const sumEl = card.querySelector('.flow-summary');
+              if (sumEl) sumEl.textContent = summarizeStep(type, list[idx][type]);
+            };
+            kindSel.addEventListener('change', updateLoc);
+            locInput.addEventListener('change', updateLoc);
+
+            const btnTest = el('button', 'btn btn-sm', '◎');
+            btnTest.type = 'button';
+            btnTest.title = 'Highlight target element on active tab';
+            btnTest.addEventListener('click', () => {
+              if (typeof onTestLocator === 'function') {
+                const k = kindSel.value;
+                const v = locInput.value.trim();
+                const nthVal = (param && typeof param === 'object') ? (param.nth ?? param.index ?? null) : null;
+                if (k !== 'ref' && v) onTestLocator([{ [k]: v }], nthVal);
+              }
+            });
+
+            locRow.append(kindSel, locInput, btnTest);
+            insp.appendChild(locRow);
+
+            // Smart Generalize Banner (when single-row locator pattern detected)
+            if (root.ReplayCore?.generalizeLocator && loc.kind !== 'ref' && loc.value && !meta.isLoop) {
+              const gen = root.ReplayCore.generalizeLocator({ [loc.kind]: loc.value });
+              if (gen && gen.changed) {
+                const genKey = Object.keys(gen).find((k) => k !== 'changed' && k !== 'reason');
+                const genVal = gen[genKey];
+                const genBar = el('div', 'insp-gen-bar');
+                genBar.appendChild(el('span', 'insp-gen-text', `Pattern detected (${gen.reason}) → ${genVal}`));
+                const btnGen = el('button', 'btn btn-sm btn-bridge', '⚡ Loop All');
+                btnGen.type = 'button';
+                btnGen.title = 'Wrap this step in forEachElement to run across all matching rows';
+                btnGen.addEventListener('click', () => {
+                  const clonedStep = JSON.parse(JSON.stringify(rawAction));
+                  const innerObj = (clonedStep[type] && typeof clonedStep[type] === 'object') ? clonedStep[type] : {};
+                  innerObj.locators = [{ [genKey]: genVal }];
+                  innerObj.nth = '${loop_index}';
+                  clonedStep[type] = innerObj;
+                  list[idx] = {
+                    forEachElement: {
+                      locators: [{ [genKey]: genVal }],
+                      actions: [clonedStep, { pauseFor: '150ms' }]
+                    }
+                  };
+                  commitDoc();
+                  rerender();
+                  if (typeof onNotify === 'function') onNotify(`Converted to forEachElement (${genVal})`, 'success');
+                });
+                genBar.appendChild(btnGen);
+                insp.appendChild(genBar);
+              }
+            }
+          }
+
+          // 2. Primary Value Row (text / select value / url / duration / times / maxItems / key)
+          if (meta.valKey) {
+            const valRow = el('div', 'insp-field');
+            valRow.appendChild(el('label', 'insp-label', meta.valLabel || 'Value'));
+            const valInp = el('input', 'insp-input');
+            valInp.type = 'text';
+            valInp.placeholder = meta.placeholder || '';
+            if (meta.valKey === 'scalar') {
+              valInp.value = typeof param === 'object' && param !== null
+                ? String(param.url ?? param.duration ?? param.message ?? param.contains ?? '')
+                : String(param ?? '');
+            } else {
+              valInp.value = (param && typeof param === 'object' && param[meta.valKey] !== undefined)
+                ? String(param[meta.valKey])
+                : (typeof param === 'string' ? param : '');
+            }
+            valInp.addEventListener('change', () => {
+              const v = valInp.value;
+              if (meta.valKey === 'scalar' && (typeof list[idx][type] !== 'object' || list[idx][type] === null)) {
+                list[idx][type] = v;
+              } else {
+                const obj = ensureObjectParam(list, idx, type);
+                const targetField = meta.valKey === 'scalar'
+                  ? (type === 'go' ? 'url' : type === 'pauseFor' ? 'duration' : type === 'pauseForUser' ? 'message' : 'contains')
+                  : meta.valKey;
+                if ((targetField === 'times' || targetField === 'maxItems' || targetField === 'maxIterations') && /^\d+$/.test(v.trim())) {
+                  obj[targetField] = Number(v.trim());
+                } else {
+                  obj[targetField] = v;
+                }
+              }
+              commitDoc();
+              const sumEl = card.querySelector('.flow-summary');
+              if (sumEl) sumEl.textContent = summarizeStep(type, list[idx][type]);
+            });
+            valRow.appendChild(valInp);
+            insp.appendChild(valRow);
+          }
+
+          // 3. Full Control Grid (Element Index nth, Delays, Interaction Mode, Typing Speed, Scroll, Retry)
+          const grid = el('div', 'insp-grid');
+
+          const addGridInput = (labelText, curVal, placeholder, onApply) => {
+            const box = el('div', 'insp-field');
+            box.appendChild(el('label', 'insp-label', labelText));
+            const inp = el('input', 'insp-input');
+            inp.type = 'text';
+            inp.value = curVal ?? '';
+            inp.placeholder = placeholder;
+            inp.addEventListener('change', () => { onApply(inp.value.trim()); commitDoc(); rerender(); });
+            box.appendChild(inp);
+            grid.appendChild(box);
+          };
+
+          const addGridSelect = (labelText, curVal, options, onApply) => {
+            const box = el('div', 'insp-field');
+            box.appendChild(el('label', 'insp-label', labelText));
+            const sel = el('select', 'insp-select');
+            options.forEach(([val, lbl]) => {
+              const o = el('option', '', lbl);
+              o.value = val;
+              if (String(curVal || '') === val) o.selected = true;
+              sel.appendChild(o);
+            });
+            sel.addEventListener('change', () => { onApply(sel.value); commitDoc(); rerender(); });
+            box.appendChild(sel);
+            grid.appendChild(box);
+          };
+
+          if (meta.hasLoc && !meta.isLoop) {
+            addGridInput('Element # (nth)', (param && typeof param === 'object') ? (param.nth ?? param.index ?? '') : '', '1, last, ${loop_index}', (v) => {
+              const obj = ensureObjectParam(list, idx, type);
+              delete obj.index;
+              if (!v) delete obj.nth;
+              else obj.nth = /^\d+$/.test(v) ? Number(v) : v;
+            });
+          }
+
+          addGridInput('Delay Before (ms)', (param && typeof param === 'object') ? (param.delayBefore ?? '') : '', '0', (v) => {
+            const obj = ensureObjectParam(list, idx, type);
+            if (!v || v === '0') delete obj.delayBefore;
+            else obj.delayBefore = /^\d+$/.test(v) ? `${v}ms` : v;
+          });
+
+          addGridInput('Delay After (ms)', (param && typeof param === 'object') ? (param.delayAfter ?? '') : '', '0', (v) => {
+            const obj = ensureObjectParam(list, idx, type);
+            if (!v || v === '0') delete obj.delayAfter;
+            else obj.delayAfter = /^\d+$/.test(v) ? `${v}ms` : v;
+          });
+
+          if (meta.hasMode) {
+            addGridSelect('Click Mode', (param && typeof param === 'object') ? (param.interactionMode || '') : '', [
+              ['', 'Global Default'],
+              ['auto', 'Smart Auto (Radix)'],
+              ['native', 'Native Click'],
+              ['js', 'JS Event Direct'],
+              ['dblclick', 'Double Click']
+            ], (v) => {
+              const obj = ensureObjectParam(list, idx, type);
+              if (!v) delete obj.interactionMode;
+              else obj.interactionMode = v;
+            });
+          }
+
+          if (meta.hasTyping) {
+            addGridInput('Typing (ms/ch)', (param && typeof param === 'object') ? (param.typingDelay ?? '') : '', '0 = instant', (v) => {
+              const obj = ensureObjectParam(list, idx, type);
+              const n = Number(v);
+              if (!v || !Number.isFinite(n) || n <= 0) delete obj.typingDelay;
+              else obj.typingDelay = Math.min(500, Math.floor(n));
+            });
+          }
+
+          if (meta.hasLoc) {
+            addGridSelect('Scroll Mode', (param && typeof param === 'object') ? (param.scrollBehavior || '') : '', [
+              ['', 'Global Default'],
+              ['instant', 'Instant Center'],
+              ['smooth', 'Smooth Scroll'],
+              ['none', 'No Scroll']
+            ], (v) => {
+              const obj = ensureObjectParam(list, idx, type);
+              if (!v) delete obj.scrollBehavior;
+              else obj.scrollBehavior = v;
+            });
+          }
+
+          addGridInput('Auto-Retry', (param && typeof param === 'object') ? (param.retry ?? '') : '', '0–5', (v) => {
+            const obj = ensureObjectParam(list, idx, type);
+            const n = Number(v);
+            if (!v || !Number.isFinite(n) || n <= 0) delete obj.retry;
+            else obj.retry = Math.min(5, Math.floor(n));
+          });
+
+          insp.appendChild(grid);
+
+          // 4. Boolean toggles row
+          const toggles = el('div', 'insp-toggles');
+          const mkCheck = (labelText, checked, onToggle) => {
+            const lbl = el('label', 'insp-check');
+            const cb = el('input');
+            cb.type = 'checkbox';
+            cb.checked = Boolean(checked);
+            cb.addEventListener('change', () => { onToggle(cb.checked); commitDoc(); rerender(); });
+            lbl.append(cb, el('span', '', labelText));
+            return lbl;
+          };
+          toggles.appendChild(mkCheck('Continue on Error', Boolean(param && typeof param === 'object' && param.continueOnError), (v) => {
+            const obj = ensureObjectParam(list, idx, type);
+            if (v) obj.continueOnError = true; else delete obj.continueOnError;
+          }));
+          toggles.appendChild(mkCheck('Skip Step (Disabled)', isDisabled, (v) => {
+            const obj = ensureObjectParam(list, idx, type);
+            if (v) obj.disabled = true; else delete obj.disabled;
+          }));
+          insp.appendChild(toggles);
+
+          card.appendChild(insp);
+        }
+
+        // Nested child container for Loops & Branches
+        if (meta.isLoop && param && typeof param === 'object') {
+          if (!Array.isArray(param.actions)) param.actions = [];
+          const nested = el('div', 'flow-nested');
+          nested.appendChild(renderList(param.actions, `${pathKey}.actions`, depth + 1));
+          const addChildBtn = el('button', 'flow-add-child', '+ Add step inside loop');
+          addChildBtn.type = 'button';
+          addChildBtn.addEventListener('click', () => {
+            param.actions.push(QUICK_STEP_TEMPLATES.click());
+            commitDoc(); rerender();
+          });
+          nested.appendChild(addChildBtn);
+          card.appendChild(nested);
+        } else if (meta.isBranch && param && typeof param === 'object') {
+          if (!Array.isArray(param.then)) param.then = [];
+          const nested = el('div', 'flow-nested');
+          nested.appendChild(el('div', 'flow-branch-tag', 'THEN'));
+          nested.appendChild(renderList(param.then, `${pathKey}.then`, depth + 1));
+          if (Array.isArray(param.else) && param.else.length > 0) {
+            nested.appendChild(el('div', 'flow-branch-tag else-tag', 'ELSE'));
+            nested.appendChild(renderList(param.else, `${pathKey}.else`, depth + 1));
+          }
+          card.appendChild(nested);
+        }
+
+        wrap.appendChild(card);
+      });
+
+      return wrap;
+    }
+
+    let lastScenarioFilter = '__ALL__';
+
+    function rerender() {
+      container.innerHTML = '';
+      const list = getTargetActionsList(currentDoc, lastScenarioFilter);
+      if (!list) {
+        const empty = el('div', 'flow-empty');
+        empty.appendChild(el('div', 'flow-empty-title', 'No visual flow loaded'));
+        empty.appendChild(el('div', 'flow-empty-sub', 'Record a flow, pick a preset, or add your first step below.'));
+        container.appendChild(empty);
+        return;
+      }
+
+      if (list.length === 0) {
+        const empty = el('div', 'flow-empty');
+        empty.appendChild(el('div', 'flow-empty-title', 'Empty scenario'));
+        empty.appendChild(el('div', 'flow-empty-sub', 'Click any step chip below to build your automation visually.'));
+        container.appendChild(empty);
+      } else {
+        container.appendChild(renderList(list, '', 0));
+      }
+
+      // Quick-Add Palette at bottom of Flow Canvas
+      const palette = el('div', 'flow-palette');
+      palette.appendChild(el('div', 'flow-palette-label', '+ Quick Add Step'));
+      const chips = el('div', 'flow-palette-chips');
+      [
+        ['click', '◎ Click'],
+        ['type', '⌨ Type'],
+        ['select', '▾ Select'],
+        ['pauseFor', '⏱ Delay'],
+        ['waitForVisible', '👁 Wait'],
+        ['forEachElement', '⇶ Loop Elements'],
+        ['repeat', '⟳ Repeat'],
+        ['ifVisible', '◇ If Visible'],
+        ['extractText', '⤓ Extract'],
+        ['pauseForUser', '✋ Pause']
+      ].forEach(([key, lbl]) => {
+        const btn = el('button', 'flow-palette-btn', lbl);
+        btn.type = 'button';
+        btn.addEventListener('click', () => {
+          list.push(QUICK_STEP_TEMPLATES[key]());
+          expandedKeys.add(String(list.length - 1));
+          commitDoc();
+          rerender();
+        });
+        chips.appendChild(btn);
+      });
+      palette.appendChild(chips);
+      container.appendChild(palette);
+    }
+
+    function loadFromYaml(yamlText, scenarioFilter = '__ALL__') {
+      lastScenarioFilter = scenarioFilter;
+      if (!root.jsyaml) return false;
+      try {
+        const doc = root.jsyaml.load(yamlText || '');
+        if (!doc || typeof doc !== 'object') {
+          currentDoc = null;
+          rerender();
+          return false;
+        }
+        currentDoc = doc;
+        rerender();
+        return true;
+      } catch (err) {
+        container.innerHTML = '';
+        const errBox = el('div', 'flow-error-box');
+        errBox.appendChild(el('div', 'flow-error-title', 'YAML syntax error — switch to YAML tab to fix'));
+        errBox.appendChild(el('div', 'flow-error-msg', err.message));
+        container.appendChild(errBox);
+        return false;
+      }
+    }
+
+    function setStepStatus(stepIdx, status, meta = {}) {
+      stepStatuses.set(stepIdx, { status, ...meta });
+      const card = container.querySelector(`.flow-list > .flow-card[data-path="${stepIdx}"]`);
+      if (!card) return;
+      card.classList.remove('status-running', 'status-passed', 'status-failed', 'status-skipped');
+      card.classList.add(`status-${status}`);
+      let chip = card.querySelector('.flow-title-row .chip-live-running, .flow-title-row .chip-live-passed, .flow-title-row .chip-live-failed, .flow-title-row .chip-live-skipped');
+      if (!chip) {
+        chip = el('span', 'flow-chip');
+        const row = card.querySelector('.flow-title-row');
+        if (row) row.appendChild(chip);
+      }
+      chip.className = `flow-chip chip-live-${status}`;
+      chip.textContent = status === 'running'
+        ? '● Running'
+        : status === 'passed'
+          ? `✓ ${meta.durationMs ?? 0}ms${meta.healed ? ' ✦' : ''}`
+          : status === 'skipped'
+            ? '⊘ Skipped'
+            : '✕ Failed';
+      if (status === 'running' && typeof card.scrollIntoView === 'function') {
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    function clearStatuses() {
+      stepStatuses.clear();
+      container.querySelectorAll('.flow-card').forEach((c) => {
+        c.classList.remove('status-running', 'status-passed', 'status-failed', 'status-skipped');
+      });
+      container.querySelectorAll('[class*="chip-live-"]').forEach((c) => c.remove());
+    }
+
+    return { loadFromYaml, setStepStatus, clearStatuses, rerender };
+  }
+
+  root.RePlayFlowBuilder = { createFlowBuilder, ACTION_META };
+})(typeof self !== 'undefined' ? self : window);

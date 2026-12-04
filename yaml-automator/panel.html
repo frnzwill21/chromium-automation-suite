@@ -8,21 +8,26 @@
 </head>
 <body data-theme="dark">
   <div class="app-shell">
-    <!-- Header -->
+    <!-- Command Header -->
     <header class="top-header">
       <div class="brand-group">
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v4.6.2</span>
+          <span class="version-pill">v5.0.0</span>
         </div>
       </div>
       <div class="header-actions">
-        <button id="btnCopyId" class="icon-btn" title="Copy Re:Play Extension ID (for Re:Collector direct pairing)" aria-label="Copy Extension ID" style="width:auto;padding:0 7px;font-family:var(--font-mono);font-size:10px;font-weight:600;">ID</button>
+        <button id="btnToggleControls" class="ctrl-pill-btn" title="Execution Controls: Step Pacing, Human Jitter, Click Strategy, Typing Speed & Error Policy" aria-expanded="false">
+          <span class="ctrl-dot"></span>
+          <span id="ctrlSummaryLabel">0ms · Auto</span>
+          <span class="ctrl-caret">▾</span>
+        </button>
+        <button id="btnCopyId" class="icon-btn" title="Copy Re:Play Extension ID (for Re:Collector direct pairing)" aria-label="Copy Extension ID" style="width:auto;padding:0 6px;font-family:var(--font-mono);font-size:10px;font-weight:600;">ID</button>
         <button id="btnTheme" class="icon-btn" title="Toggle Dark / Light Theme" aria-label="Toggle Theme">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l1.41-1.41M19.07 4.93l1.41-1.41"></path>
           </svg>
         </button>
       </div>
@@ -38,7 +43,59 @@
       <span id="refsBadge" class="refs-badge hidden" title="Loaded ARIA Snapshot refs from Re:Collector">0 refs</span>
     </div>
 
-    <!-- Primary Controls -->
+    <!-- Collapsible Execution Controls Studio Drawer -->
+    <section id="controlsDrawer" class="controls-drawer hidden" aria-label="Execution Controls">
+      <div class="controls-drawer-head">
+        <span>Execution &amp; Interaction Controls</span>
+        <button id="btnResetControls" class="flow-mini-btn" type="button" title="Reset controls to fast defaults">Reset</button>
+      </div>
+      <div class="ctrl-grid">
+        <label class="ctrl-field">
+          <span>Step Delay (ms)</span>
+          <input id="ctrlStepDelay" class="ctrl-input" type="number" min="0" max="30000" step="50" value="0" />
+        </label>
+        <label class="ctrl-field">
+          <span>Human Jitter (±%)</span>
+          <input id="ctrlJitter" class="ctrl-input" type="number" min="0" max="50" step="5" value="0" />
+        </label>
+        <label class="ctrl-field">
+          <span>Click Strategy</span>
+          <select id="ctrlInteractionMode" class="ctrl-select">
+            <option value="auto">Smart Auto (Radix)</option>
+            <option value="native">Native Click</option>
+            <option value="js">JS Event Direct</option>
+            <option value="dblclick">Double Click</option>
+          </select>
+        </label>
+        <label class="ctrl-field">
+          <span>Typing Speed</span>
+          <select id="ctrlTypingDelay" class="ctrl-select">
+            <option value="0">Instant (0ms)</option>
+            <option value="25">Fast Human (25ms)</option>
+            <option value="55">Natural (55ms)</option>
+            <option value="110">Slow Safe (110ms)</option>
+          </select>
+        </label>
+        <label class="ctrl-field">
+          <span>Scroll Mode</span>
+          <select id="ctrlScrollBehavior" class="ctrl-select">
+            <option value="instant">Instant Center</option>
+            <option value="smooth">Smooth Scroll</option>
+            <option value="none">No Auto-Scroll</option>
+          </select>
+        </label>
+        <label class="ctrl-field">
+          <span>On Step Error</span>
+          <select id="ctrlOnError" class="ctrl-select">
+            <option value="stop">Stop Run</option>
+            <option value="continue">Skip &amp; Continue</option>
+            <option value="pause">Pause for User</option>
+          </select>
+        </label>
+      </div>
+    </section>
+
+    <!-- Primary Transport Controls -->
     <div class="controls-grid">
       <button id="btnRun" class="btn btn-primary" title="Run all steps (or all loaded CSV/JSON batch rows)">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"></polygon></svg>
@@ -74,9 +131,10 @@
     <!-- Toast Notification -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-    <!-- Segmented Tabs -->
+    <!-- Segmented Navigation Tabs -->
     <nav class="tabs-bar" role="tablist">
-      <button class="tab-btn active" data-tab="editor" role="tab" aria-selected="true">Editor</button>
+      <button class="tab-btn active" data-tab="flow" role="tab" aria-selected="true">Flow</button>
+      <button class="tab-btn" data-tab="editor" role="tab" aria-selected="false">YAML</button>
       <button class="tab-btn" data-tab="console" role="tab" aria-selected="false">
         Logs <span id="logCount" class="tab-count">0</span>
       </button>
@@ -86,8 +144,20 @@
       <button class="tab-btn" data-tab="vars" role="tab" aria-selected="false">Vars</button>
     </nav>
 
-    <!-- Tab 1: YAML Editor -->
-    <section id="tab-editor" class="tab-panel active">
+    <!-- Tab 1: Interactive Visual Flow Builder -->
+    <section id="tab-flow" class="tab-panel active">
+      <div class="flow-topbar">
+        <span id="flowMetaLabel" class="flow-meta-label">Visual Flow · Two-Way YAML Sync</span>
+        <div class="flow-topbar-acts">
+          <button id="btnFlowExpandAll" class="btn btn-sm" title="Switch to raw YAML editor">Code &lt;/&gt;</button>
+          <button id="btnFlowExportPw" class="btn btn-sm btn-bridge" title="Export to Playwright (.spec.ts)">→ PW</button>
+        </div>
+      </div>
+      <div id="flowCanvas" class="flow-canvas"></div>
+    </section>
+
+    <!-- Tab 2: YAML Code Editor -->
+    <section id="tab-editor" class="tab-panel">
       <div class="toolbar-row">
         <select id="presetSelect" class="select-input" aria-label="Load Preset">
           <option value="">Preset…</option>
@@ -130,7 +200,7 @@
       </div>
     </section>
 
-    <!-- Tab 2: Live Console + Failure Screenshot -->
+    <!-- Tab 3: Live Console + Failure Screenshot -->
     <section id="tab-console" class="tab-panel">
       <div class="sub-toolbar">
         <button id="btnCopyLogs" class="btn btn-sm">Copy Logs</button>
@@ -153,11 +223,11 @@
         <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
       </div>
       <div id="logBox" class="log-box">
-        <div class="log-line info">Re:Play v4.6 ready (Control Flow + Network Idle + iframe + Shadow DOM + Batch Loop).</div>
+        <div class="log-line info">Re:Play v5.0.0 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
       </div>
     </section>
 
-    <!-- Tab 3: Extracted Data (extractText) -->
+    <!-- Tab 4: Extracted Data (extractText) -->
     <section id="tab-data" class="tab-panel">
       <div class="sub-toolbar">
         <button id="btnExportJson" class="btn btn-sm">Export JSON</button>
@@ -180,7 +250,7 @@
       </div>
     </section>
 
-    <!-- Tab 4: Runtime Variables & Batch Dataset -->
+    <!-- Tab 5: Runtime Variables, Batch Dataset & Schedule -->
     <section id="tab-vars" class="tab-panel">
       <details class="collapsible-card">
         <summary>
@@ -228,6 +298,7 @@
 
   <script src="js-yaml.min.js"></script>
   <script src="replay-core.js"></script>
+  <script src="flow-builder.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

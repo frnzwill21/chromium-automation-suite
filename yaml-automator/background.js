@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.6.2 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.0.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -12,8 +12,35 @@ const { parseDurationMs, isSafeNavigableUrl, resolveVariables } = self.RePlayCor
 let isRunning = false;
 let isAborted = false;
 let isPausedForUser = false;
+let activeRunControls = {
+  stepDelayMs: 0,
+  jitterPct: 0,
+  interactionMode: 'auto',
+  typingDelayMs: 0,
+  scrollBehavior: 'instant',
+  onError: 'stop'
+};
+function normalizeRunControls(raw) {
+  const r = (raw && typeof raw === 'object') ? raw : {};
+  return {
+    stepDelayMs: Math.max(0, Math.min(30000, Math.floor(Number(r.stepDelayMs) || 0))),
+    jitterPct: Math.max(0, Math.min(50, Math.floor(Number(r.jitterPct) || 0))),
+    interactionMode: ['auto', 'native', 'radix', 'js', 'dblclick'].includes(String(r.interactionMode || '').toLowerCase())
+      ? String(r.interactionMode).toLowerCase()
+      : 'auto',
+    typingDelayMs: Math.max(0, Math.min(500, Math.floor(Number(r.typingDelayMs) || 0))),
+    scrollBehavior: ['instant', 'smooth', 'none'].includes(String(r.scrollBehavior || '').toLowerCase())
+      ? String(r.scrollBehavior).toLowerCase()
+      : 'instant',
+    onError: ['stop', 'continue', 'pause'].includes(String(r.onError || '').toLowerCase())
+      ? String(r.onError).toLowerCase()
+      : 'stop'
+  };
+}
 let resumeResolver = null;
 let isRecording = false;
+let lastRecordedSig = '';
+let lastRecordedTs = 0;
 let recordingTabId = null;
 let stepSessionVars = {};
 
@@ -89,13 +116,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.6.2' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.0.0' });
   });
   return true;
 });
 
 
-// --- v4.6.2: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.0.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -185,7 +212,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const runs = Array.isArray(msg.runs) && msg.runs.length > 0
       ? msg.runs
       : [{ rowIndex: 0, steps: msg.actions || [] }];
-    runBatchAutomation(runs, msg.tabId, { continueOnRowError: Boolean(msg.continueOnRowError), infiniteLoop: Boolean(msg.infiniteLoop) });
+    runBatchAutomation(runs, msg.tabId, { continueOnRowError: Boolean(msg.continueOnRowError), infiniteLoop: Boolean(msg.infiniteLoop), controls: msg.controls });
     sendResponse({ status: 'started' });
     return true;
   }
@@ -195,7 +222,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendResponse({ status: 'busy' });
       return true;
     }
-    runSingleStep(msg.action, msg.tabId, Boolean(msg.resetSession))
+    runSingleStep(msg.action, msg.tabId, Boolean(msg.resetSession), msg.controls)
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
@@ -226,7 +253,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'HIGHLIGHT_LOCATORS') {
-    highlightOnTab(msg.locators || [], msg.tabId, msg.frame || null)
+    highlightOnTab(msg.locators || [], msg.tabId, msg.frame || null, msg.nth ?? null)
       .then((res) => sendResponse(res))
       .catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
@@ -272,7 +299,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'RECORDED_EVENT' && isRecording && (!recordingTabId || !sender?.tab?.id || sender.tab.id === recordingTabId)) {
-    broadcast({ type: 'RECORDED_EVENT', event: msg.event });
+    const ev = msg.event || {};
+    const nowTs = Date.now();
+    const evSig = `${ev.kind}|${JSON.stringify(ev.locators?.[0] || '')}|${ev.value ?? ''}`;
+    if (ev.kind === 'select' && evSig === lastRecordedSig && (nowTs - lastRecordedTs) < 800) {
+      sendResponse({ ok: true, deduped: true });
+      return true;
+    }
+    lastRecordedSig = evSig;
+    lastRecordedTs = nowTs;
+    broadcast({ type: 'RECORDED_EVENT', event: ev });
     sendResponse({ ok: true });
     return true;
   }
@@ -399,6 +435,7 @@ async function runBatchAutomation(runs, tabId, opts = {}) {
   const totalRuns = runs.length;
   const continueOnRowError = Boolean(opts.continueOnRowError);
   const infiniteLoop = Boolean(opts.infiniteLoop);
+  activeRunControls = normalizeRunControls(opts.controls);
   const grandTotal = runs.reduce((acc, r) => acc + (r.steps?.length || 0), 0);
   const runStartedAt = new Date().toISOString();
   const runStartMs = Date.now();
@@ -459,12 +496,29 @@ async function runBatchAutomation(runs, tabId, opts = {}) {
 
         const stepStartMs = Date.now();
         const outcome = await runStepWithRetry(step, targetTabId, i, steps.length, rowNum, sessionVars, runExtracted);
+        const stepDurationMs = Date.now() - stepStartMs;
+        const stepStatus = outcome.skipped ? 'skipped' : (outcome.ok ? 'passed' : 'failed');
         traceSteps.push({
           type: step.type,
-          status: outcome.ok ? 'passed' : 'failed',
-          durationMs: Date.now() - stepStartMs,
+          status: stepStatus,
+          durationMs: stepDurationMs,
           detail: outcome.detail || '',
           healed: Boolean(outcome.healed),
+          error: outcome.error || ''
+        });
+        broadcast({
+          type: 'STEP_PROGRESS',
+          rowIndex: rIdx,
+          totalRows: totalRuns,
+          stepIndex: i,
+          total: steps.length,
+          globalIndex: completedGlobal,
+          grandTotal,
+          actionType: step.type,
+          status: stepStatus,
+          durationMs: stepDurationMs,
+          healed: Boolean(outcome.healed),
+          detail: outcome.detail || '',
           error: outcome.error || ''
         });
 
@@ -475,8 +529,20 @@ async function runBatchAutomation(runs, tabId, opts = {}) {
         }
 
         if (!outcome.ok) {
-          if (step.continueOnError) {
-            sendLog(`Step ${i + 1} [${step.type}] failed (continueOnError=true): ${outcome.error}`, 'warn');
+          if (step.continueOnError || activeRunControls.onError === 'continue') {
+            sendLog(`Step ${i + 1} [${step.type}] failed (continuing): ${outcome.error}`, 'warn');
+          } else if (activeRunControls.onError === 'pause') {
+            sendLog(`Step ${i + 1} [${step.type}] failed — paused for manual intervention: ${outcome.error}`, 'warn');
+            await captureFailureScreenshot(targetTabId, i, step.type, outcome.error);
+            isPausedForUser = true;
+            broadcast({ type: 'PAUSED_FOR_USER', message: `Step ${i + 1} (${step.type}) failed: ${outcome.error}. Fix manually then click Resume.` });
+            const resumed = await new Promise((resolve) => { resumeResolver = resolve; });
+            isPausedForUser = false;
+            if (!resumed || isAborted) {
+              sendLog('Automation aborted by user during error pause.', 'warn');
+              broadcast({ type: 'AUTOMATION_DONE', status: 'aborted', completed: completedGlobal, total: grandTotal });
+              return;
+            }
           } else {
             sendLog(`Step ${i + 1}/${steps.length} [${step.type}] failed: ${outcome.error}`, 'error');
             await captureFailureScreenshot(targetTabId, i, step.type, outcome.error);
@@ -582,10 +648,25 @@ async function runBatchAutomation(runs, tabId, opts = {}) {
 }
 
 async function runStepWithRetry(step, tabId, index, total, rowNum, sessionVars, runExtracted = null) {
+  if (step?.disabled) {
+    sendLog(`[${index + 1}/${total}] ${step.type} ⊘ skipped (disabled)`, 'info');
+    return { ok: true, skipped: true, detail: 'disabled' };
+  }
   const maxRetries = Number(step.retry) || 0;
   const retryDelay = Number(step.retryDelay) || 500;
-  let lastErr = null;
+  const preDelay = Number(step.delayBefore) || 0;
+  const baseGlobalDelay = Number(activeRunControls.stepDelayMs) || 0;
+  const jitterPct = Number(activeRunControls.jitterPct) || 0;
+  const globalDelay = baseGlobalDelay > 0 && jitterPct > 0
+    ? Math.max(0, Math.round(baseGlobalDelay * (1 + ((Math.random() * 2 - 1) * (jitterPct / 100)))))
+    : baseGlobalDelay;
+  const totalPreDelay = preDelay + globalDelay;
+  if (totalPreDelay > 0) {
+    const ok = await interruptibleSleep(totalPreDelay);
+    if (!ok) return { ok: false, error: 'Aborted' };
+  }
 
+  let lastErr = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (isAborted) return { ok: false, error: 'Aborted' };
     try {
@@ -595,6 +676,11 @@ async function runStepWithRetry(step, tabId, index, total, rowNum, sessionVars, 
         if (!ok) return { ok: false, error: 'Aborted' };
       }
       const stepMeta = await executeStep(step, tabId, index, total, rowNum, sessionVars, runExtracted);
+      const postDelay = Number(step.delayAfter) || 0;
+      if (postDelay > 0) {
+        const ok = await interruptibleSleep(postDelay);
+        if (!ok) return { ok: false, error: 'Aborted' };
+      }
       return { ok: true, ...(stepMeta || {}) };
     } catch (err) {
       lastErr = err;
@@ -604,7 +690,8 @@ async function runStepWithRetry(step, tabId, index, total, rowNum, sessionVars, 
   return { ok: false, error: lastErr?.message || 'Step failed.' };
 }
 
-async function runSingleStep(step, tabId, resetSession = false) {
+async function runSingleStep(step, tabId, resetSession = false, controls = null) {
+  if (controls) activeRunControls = normalizeRunControls(controls);
   isRunning = true;
   isAborted = false;
   if (resetSession) stepSessionVars = {};
@@ -621,10 +708,10 @@ async function runSingleStep(step, tabId, resetSession = false) {
   }
 }
 
-async function highlightOnTab(locators, tabId, frame = null) {
+async function highlightOnTab(locators, tabId, frame = null, nth = null) {
   const tab = await resolveTargetTab(tabId);
   assertScriptableUrl(tab.url);
-  return execPageAction(tab.id, 'highlight', { locators, frame });
+  return execPageAction(tab.id, 'highlight', { locators, frame, nth });
 }
 
 // --- Step Dispatcher (with Dynamic Session Vars, Control Flow & Network Idle) ---
@@ -997,6 +1084,14 @@ function normalizeParamLocators(param) {
 }
 
 async function execPageAction(tabId, actionType, param) {
+  if (param && typeof param === 'object' && !Array.isArray(param)) {
+    param = {
+      interactionMode: activeRunControls.interactionMode || 'auto',
+      typingDelay: activeRunControls.typingDelayMs || 0,
+      scrollBehavior: activeRunControls.scrollBehavior || 'instant',
+      ...param
+    };
+  }
   const frameFilter = (param && typeof param === 'object' && param.frame) ? String(param.frame) : null;
 
   let ranMainFrame = false;
@@ -1396,7 +1491,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.6.2: Self-Healing Semantic Locator Fallback ---
+  // --- v5.0.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -1529,8 +1624,26 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
   const withHeal = (res) => (healMeta ? { ...res, ...healMeta } : res);
 
+  const scrollMode = String(param?.scrollBehavior || 'instant').toLowerCase();
+  function scrollTarget(node) {
+    if (scrollMode === 'none') return;
+    if (typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ behavior: scrollMode === 'smooth' ? 'smooth' : 'instant', block: 'center' });
+    }
+  }
+
   if (actionType === 'click') {
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    scrollTarget(el);
+    const mode = String(param?.interactionMode || 'auto').toLowerCase();
+    if (mode === 'native') {
+      if (typeof el.focus === 'function') el.focus();
+      el.click();
+      return withHeal({ ok: true, detail: `<${el.tagName.toLowerCase()}> (native)` });
+    }
+    if (mode === 'js') {
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, view: window, button: 0 }));
+      return withHeal({ ok: true, detail: `<${el.tagName.toLowerCase()}> (js)` });
+    }
     const rect = el.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
@@ -1550,13 +1663,35 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     }
     el.dispatchEvent(new MouseEvent('mouseup', common));
     el.click();
+    if (mode === 'dblclick') {
+      el.dispatchEvent(new MouseEvent('dblclick', { ...common, detail: 2 }));
+      return withHeal({ ok: true, detail: `<${el.tagName.toLowerCase()}> (dblclick)` });
+    }
     return withHeal({ ok: true, detail: `<${el.tagName.toLowerCase()}>` });
   }
 
   if (actionType === 'type') {
     const text = String(param?.text ?? param?.value ?? '');
-    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'instant', block: 'center' });
+    const charDelay = Math.max(0, Math.min(500, Math.floor(Number(param?.typingDelay) || 0)));
+    scrollTarget(el);
     if (typeof el.focus === 'function') el.focus();
+    if (charDelay > 0 && text.length > 0) {
+      return (async () => {
+        let acc = '';
+        for (let i = 0; i < text.length; i++) {
+          const ch = text[i];
+          acc += ch;
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: ch, bubbles: true, cancelable: true, composed: true }));
+          if (el.isContentEditable) el.textContent = acc;
+          else setNativeValue(el, acc);
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: ch, inputType: 'insertText' }));
+          el.dispatchEvent(new KeyboardEvent('keyup', { key: ch, bubbles: true, cancelable: true, composed: true }));
+          if (i < text.length - 1) await new Promise((r) => setTimeout(r, charDelay));
+        }
+        if (!el.isContentEditable) el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+        return withHeal({ ok: true, detail: `typed ${text.length} chars (${charDelay}ms/ch)` });
+      })();
+    }
     if (el.isContentEditable) {
       el.textContent = text;
       el.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, data: text, inputType: 'insertText' }));
