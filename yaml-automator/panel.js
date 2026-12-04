@@ -462,6 +462,7 @@
     pauseForUser: '          - pauseForUser: "Complete CAPTCHA / 2FA / File upload, then click Resume"\n',
     repeat: '          - repeat:\n              times: 3\n              actions:\n                - click:\n                    locators: [{ CSS: "button.load-more" }]\n                - pauseFor: 400ms\n',
     whileVisible: '          - whileVisible:\n              locators:\n                - CSS: "button.next-page"\n              maxIterations: 15\n              actions:\n                - click:\n                    locators: [{ CSS: "button.next-page" }]\n                - pauseFor: 500ms\n',
+    forEachElement: '          - forEachElement:\n              locators:\n                - CSS: "button.detail"\n              actions:\n                - click:\n                    locators: [{ CSS: "button.detail" }]\n                    nth: "${loop_index}"\n                - pauseFor: 300ms\n',
     forEach: '          - forEach:\n              items: ["item-1", "item-2", "item-3"]\n              as: "item"\n              actions:\n                - type:\n                    locators: [{ Name: "search" }]\n                    text: "${item}"\n                - pressKey: "Enter"\n'
   };
 

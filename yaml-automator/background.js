@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.5.3 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v4.6.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -89,13 +89,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.5.3' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '4.6.0' });
   });
   return true;
 });
 
 
-// --- v4.5.3: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v4.6.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -631,7 +631,7 @@ async function highlightOnTab(locators, tabId, frame = null) {
 async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = {}, runExtracted = null) {
   const { type } = step;
   // Dynamically interpolate any variables produced by earlier storeVar / extractText steps
-  const param = (type === 'ifExists' || type === 'ifVisible' || type === 'repeat' || type === 'whileVisible' || type === 'forEach')
+  const param = (type === 'ifExists' || type === 'ifVisible' || type === 'repeat' || type === 'whileVisible' || type === 'forEach' || type === 'forEachElement')
     ? step.param
     : resolveVariables(step.param, sessionVars);
   const prefix = `[${index + 1}/${total}] ${type}`;
@@ -721,6 +721,46 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     }
     sendLog(`${prefix} ✓ finished after ${ran} iteration(s)`, 'success');
     return { detail: `${ran} iter(s)` };
+  }
+
+  if (type === 'forEachElement') {
+    const tab = await chrome.tabs.get(tabId);
+    assertScriptableUrl(tab?.url);
+    const body = Array.isArray(param?.actions) ? param.actions : [];
+    const condOnly = { ...param };
+    delete condOnly.actions;
+    const resolvedCond = resolveVariables(condOnly, sessionVars);
+    const locs = normalizeParamLocators(resolvedCond);
+    if (locs.length === 0) throw new Error('forEachElement requires locators or ref.');
+    const cntRes = await execPageAction(tabId, 'countElements', { locators: locs, frame: resolvedCond?.frame || null });
+    const foundCount = Number(cntRes?.count) || 0;
+    const rawMax = Number(param?.maxItems);
+    const limit = rawMax === 0 ? foundCount : Math.min(foundCount, Math.max(1, rawMax || 200));
+    const prevLoopIdx = sessionVars.loop_index;
+    const prevLoopCnt = sessionVars.loop_count;
+    sessionVars.loop_count = String(limit);
+    sendLog(`${prefix}: found ${foundCount} matching element(s), iterating 1..${limit}`, 'info');
+    try {
+      for (let iter = 1; iter <= limit; iter++) {
+        if (isAborted) throw new Error('Aborted');
+        sessionVars.loop_index = String(iter);
+        sendLog(`  ↳ element ${iter}/${limit}`, 'info');
+        for (let bIdx = 0; bIdx < body.length; bIdx++) {
+          if (isAborted) throw new Error('Aborted');
+          const sub = body[bIdx];
+          const subOut = await runStepWithRetry(sub, tabId, bIdx, body.length, rowNum, sessionVars, runExtracted);
+          if (!subOut.ok && !sub.continueOnError) {
+            throw new Error(`forEachElement[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
+          }
+        }
+      }
+    } finally {
+      if (prevLoopIdx === undefined) delete sessionVars.loop_index;
+      else sessionVars.loop_index = prevLoopIdx;
+      if (prevLoopCnt === undefined) delete sessionVars.loop_count;
+      else sessionVars.loop_count = prevLoopCnt;
+    }
+    return { detail: `${limit} element(s)` };
   }
 
   if (type === 'forEach') {
@@ -968,7 +1008,9 @@ async function execPageAction(tabId, actionType, param) {
       args: [actionType, param ?? null, null, false]
     });
     const mainRes = mainResults?.[0]?.result;
-    if (actionType === 'probeElement') {
+    if (actionType === 'countElements') {
+      if (mainRes?.count > 0) return { ...mainRes, frameId: 0 };
+    } else if (actionType === 'probeElement') {
       if (mainRes?.found) return { ...mainRes, frameId: 0 };
     } else if (mainRes?.ok) {
       return { ...mainRes, frameId: 0 };
@@ -984,7 +1026,9 @@ async function execPageAction(tabId, actionType, param) {
     for (const entry of allResults || []) {
       const r = entry?.result;
       if (!r || r.skippedFrame) continue;
-      if (actionType === 'probeElement') {
+      if (actionType === 'countElements') {
+        if (r.count > 0) return { ...r, frameId: entry.frameId };
+      } else if (actionType === 'probeElement') {
         if (r.found) return { ...r, frameId: entry.frameId };
       } else if (r.ok) {
         return { ...r, frameId: entry.frameId };
@@ -1068,7 +1112,68 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     return String(val).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   }
 
-  function findElementDeep(locators) {
+  function queryAllDeep(root, selector, acc = []) {
+    try {
+      const list = root.querySelectorAll(selector);
+      for (let i = 0; i < list.length; i++) acc.push(list[i]);
+    } catch {
+      return acc;
+    }
+    const all = root.querySelectorAll('*');
+    for (let i = 0; i < all.length; i++) {
+      const sr = getShadow(all[i]);
+      if (sr) queryAllDeep(sr, selector, acc);
+    }
+    return acc;
+  }
+
+  function findAllElementsDeep(locators) {
+    if (!Array.isArray(locators)) return [];
+    for (const loc of locators) {
+      if (!loc || typeof loc !== 'object') continue;
+      let list = [];
+      if (loc.Name) {
+        list = queryAllDeep(document, `[name="${cssEscapeAttr(loc.Name)}"]`);
+      } else if (loc.ID) {
+        const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(loc.ID)) : String(loc.ID);
+        list = queryAllDeep(document, `#${escaped}`);
+        if (list.length === 0) {
+          const byId = document.getElementById(String(loc.ID));
+          if (byId) list = [byId];
+        }
+      } else if (loc.CSS) {
+        list = queryAllDeep(document, String(loc.CSS));
+      } else if (loc.XPath) {
+        try {
+          const snapType = (typeof XPathResult !== 'undefined' && XPathResult.ORDERED_NODE_SNAPSHOT_TYPE) || 7;
+          const r = document.evaluate(String(loc.XPath), document, null, snapType, null);
+          if (r && typeof r.snapshotLength === 'number') {
+            for (let i = 0; i < r.snapshotLength; i++) list.push(r.snapshotItem(i));
+          } else if (r && r.singleNodeValue) {
+            list = [r.singleNodeValue];
+          }
+        } catch {
+          list = [];
+        }
+      } else if (loc.Text) {
+        const single = queryByTextDeep(document, loc.Text);
+        if (single) list = [single];
+      }
+      if (list.length > 0) return list;
+    }
+    return [];
+  }
+
+  function findElementDeep(locators, nth = null) {
+    if (nth !== null && nth !== undefined && String(nth).trim() !== '') {
+      const all = findAllElementsDeep(locators);
+      if (all.length === 0) return null;
+      const s = String(nth).trim().toLowerCase();
+      if (s === 'last') return all[all.length - 1];
+      const idx = Math.floor(Number(s));
+      if (Number.isFinite(idx) && idx >= 1) return all[idx - 1] || null;
+      return all[0];
+    }
     if (!Array.isArray(locators)) return null;
     for (const loc of locators) {
       if (!loc || typeof loc !== 'object') continue;
@@ -1156,8 +1261,15 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
 
   const locs = extractLocators(param);
 
+  const nthArg = (param && typeof param === 'object') ? (param.nth ?? param.index ?? null) : null;
+
+  if (actionType === 'countElements') {
+    const all = findAllElementsDeep(locs);
+    return { ok: true, count: all.length };
+  }
+
   if (actionType === 'probeElement') {
-    const el = findElementDeep(locs);
+    const el = findElementDeep(locs, nthArg);
     return { ok: true, found: Boolean(el), visible: el ? isElementVisible(el) : false };
   }
 
@@ -1248,7 +1360,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v4.5.3: Self-Healing Semantic Locator Fallback ---
+  // --- v4.6.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -1366,7 +1478,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     return { el: bestEl, healedCss: buildHealedCss(bestEl), originalLocator: String(orig), healReason: bestReason };
   }
 
-  let el = findElementDeep(locs);
+  let el = findElementDeep(locs, nthArg);
   let healMeta = null;
   if (!el && actionType !== 'assertVisible' && actionType !== 'probeElement') {
     const healed = selfHealElement(locs, param);

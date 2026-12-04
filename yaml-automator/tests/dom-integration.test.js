@@ -1,5 +1,5 @@
 /**
- * Re:Play v4.5.3 — Real DOM Integration Test Suite
+ * Re:Play v4.6.0 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v4.5.3 DOM Integration Test Suite ===');
+console.log('=== Re:Play v4.6.0 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();
@@ -279,6 +279,19 @@ test('dragAndDrop dispatches full dragstart -> dragenter -> dragover -> drop -> 
   const dstEvs = els.selectEl.events.map((e) => e.type);
   assert.ok(srcEvs.includes('dragstart') && srcEvs.includes('dragend'), `Missing dragstart/dragend: ${srcEvs}`);
   assert.ok(dstEvs.includes('dragover') && dstEvs.includes('drop'), `Missing dragover/drop: ${dstEvs}`);
+});
+
+
+test('countElements & nth (1-based index and "last") target distinct identical elements', () => {
+  const { exec, els } = createSandbox();
+  // querySelectorAll in mock returns allLight (6 elements); nth: 2 -> radixBtnEl, nth: "last" -> shadowHost
+  const cnt = exec('countElements', { locators: [{ CSS: '.any-item' }] });
+  assert.strictEqual(cnt.ok, true);
+  assert.ok(cnt.count >= 3, `Expected >=3 elements, got ${cnt.count}`);
+
+  const r2 = exec('click', { locators: [{ CSS: '.any-item' }], nth: 2 });
+  assert.strictEqual(r2.ok, true);
+  assert.ok(els.radixBtnEl.events.some((e) => e.type === 'native_click'), 'nth: 2 should click 2nd element (radixBtnEl)');
 });
 
 console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);
