@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.1.1 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.1.2 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -117,13 +117,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.1.1' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.1.2' });
   });
   return true;
 });
 
 
-// --- v5.1.1: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.1.2: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -239,7 +239,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'START_ELEMENT_PICKER') {
     resolveTargetTab(msg.tabId).then(async (tab) => {
       assertScriptableUrl(tab.url);
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: injectElementPicker });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: injectElementPicker });
       sendResponse({ ok: true });
     }).catch((err) => sendResponse({ ok: false, error: err.message }));
     return true;
@@ -248,7 +248,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'CANCEL_ELEMENT_PICKER') {
     resolveTargetTab(msg.tabId).then(async (tab) => {
       await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
+        target: { tabId: tab.id, allFrames: true },
         func: () => { if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') window.__REPLAY_PICKER_CLEANUP__(); }
       });
       sendResponse({ ok: true });
@@ -257,6 +257,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 
   if (msg.type === 'PICKED_ELEMENT') {
+    if (sender?.tab?.id) {
+      chrome.scripting.executeScript({
+        target: { tabId: sender.tab.id, allFrames: true },
+        func: () => { if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') window.__REPLAY_PICKER_CLEANUP__(); }
+      }).catch(() => {});
+    }
     broadcast({ type: 'PICKED_ELEMENT', locators: msg.locators || [], tag: msg.tag || '', preview: msg.preview || '' });
     sendResponse({ ok: true });
     return true;
@@ -1084,7 +1090,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
 
     while (Date.now() <= deadline) {
       if (isAborted) throw new Error('Aborted');
-      const check = await execPageAction(tabId, 'probeElement', { locators, frame: frameFilter, nth: param?.nth ?? param?.index ?? null });
+      const check = await execPageAction(tabId, 'probeElement', { locators, frame: frameFilter, nth: param?.nth ?? param?.index ?? null, scope: sessionVars.__scope || null });
       if (type === 'waitFor' && check.found) {
         sendLog(`${prefix} ✓ element present`, 'success');
         return;
@@ -1582,7 +1588,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v5.1.1: Self-Healing Semantic Locator Fallback ---
+  // --- v5.1.2: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -2156,7 +2162,7 @@ function injectSmartRecorder() {
 }
 
 
-// --- v5.1.1: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
+// --- v5.1.2: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
 function injectElementPicker() {
   if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') {
     window.__REPLAY_PICKER_CLEANUP__();

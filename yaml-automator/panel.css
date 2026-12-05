@@ -1462,3 +1462,18 @@ body[data-theme="light"] .insp-gen-text {
   border-radius: 50%;
   background: #ffffff;
 }
+
+.save-flow-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.save-flow-bar.hidden {
+  display: none;
+}
+.save-flow-bar .text-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+}

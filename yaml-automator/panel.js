@@ -53,6 +53,10 @@
   const flowLibrarySelect = $('flowLibrarySelect');
   const btnSaveToLib = $('btnSaveToLib');
   const btnDeleteFromLib = $('btnDeleteFromLib');
+  const saveFlowBar = $('saveFlowBar');
+  const saveFlowNameInput = $('saveFlowNameInput');
+  const btnConfirmSaveFlow = $('btnConfirmSaveFlow');
+  const btnCancelSaveFlow = $('btnCancelSaveFlow');
   const btnUndoFlow = $('btnUndoFlow');
   const btnRedoFlow = $('btnRedoFlow');
 
@@ -1027,6 +1031,7 @@
       chrome.storage?.local?.remove?.(STORAGE_KEYS.HANDOFF);
     } else if (msg.type === 'AUTOMATION_DONE') {
       isRunning = false;
+      resumeCard?.classList.remove('visible');
       updateStatusUI();
       if (msg.status === 'completed') {
         progressFill.style.width = '100%';
@@ -1198,15 +1203,31 @@
       }
     });
 
-    btnSaveToLib?.addEventListener('click', () => {
-      const defName = flowLibrarySelect?.value || (scenarioSelect?.value && scenarioSelect.value !== '__ALL__' ? scenarioSelect.value : 'My Flow');
-      const name = window.prompt('Save current flow to library as:', defName);
-      if (!name || !name.trim()) return;
-      const clean = name.trim().slice(0, 60);
+    function commitSaveToLibrary() {
+      const clean = String(saveFlowNameInput?.value || '').trim().slice(0, 60);
+      if (!clean) { showToast('Please enter a flow name.', 'err'); return; }
       savedFlows[clean] = yamlEditor.value;
       chrome.storage?.local?.set?.({ [STORAGE_KEYS.LIBRARY]: savedFlows });
       renderLibraryDropdown(clean);
+      saveFlowBar?.classList.add('hidden');
       showToast(`Saved "${clean}" to Flows Library.`);
+    }
+
+    btnSaveToLib?.addEventListener('click', () => {
+      if (!saveFlowBar) return;
+      const opening = saveFlowBar.classList.toggle('hidden') === false;
+      if (opening && saveFlowNameInput) {
+        const defName = flowLibrarySelect?.value || (scenarioSelect?.value && scenarioSelect.value !== '__ALL__' ? scenarioSelect.value : 'My Flow');
+        saveFlowNameInput.value = defName;
+        saveFlowNameInput.focus();
+        saveFlowNameInput.select();
+      }
+    });
+    btnConfirmSaveFlow?.addEventListener('click', commitSaveToLibrary);
+    btnCancelSaveFlow?.addEventListener('click', () => saveFlowBar?.classList.add('hidden'));
+    saveFlowNameInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); commitSaveToLibrary(); }
+      else if (e.key === 'Escape') { e.preventDefault(); saveFlowBar?.classList.add('hidden'); }
     });
 
     flowLibrarySelect?.addEventListener('change', () => {
