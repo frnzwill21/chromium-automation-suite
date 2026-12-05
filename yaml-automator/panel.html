@@ -6,7 +6,7 @@
   <title>Re:Play Studio</title>
   <link rel="stylesheet" href="panel.css" />
 </head>
-<body data-theme="dark">
+<body data-theme="dark" data-mode="user">
   <div class="app-shell">
     <!-- Command Header -->
     <header class="top-header">
@@ -14,16 +14,20 @@
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v5.1.2</span>
+          <span class="version-pill">v5.2.0</span>
         </div>
       </div>
       <div class="header-actions">
-        <button id="btnToggleControls" class="ctrl-pill-btn" title="Execution Controls: Step Pacing, Human Jitter, Click Strategy, Typing Speed & Error Policy" aria-expanded="false">
+        <div id="modeSwitch" class="mode-switch" role="group" aria-label="Studio Mode">
+          <button id="btnModeUser" class="mode-btn active" type="button" title="Simple User Mode (Automa-style visual workflows)">User</button>
+          <button id="btnModeDev" class="mode-btn" type="button" title="Developer Mode (YAML, Logs, Breakpoints, Playwright, Batch & Schedule)">Dev</button>
+        </div>
+        <button id="btnToggleControls" class="ctrl-pill-btn dev-only" title="Execution Controls: Step Pacing, Human Jitter, Click Strategy, Typing Speed & Error Policy" aria-expanded="false">
           <span class="ctrl-dot"></span>
           <span id="ctrlSummaryLabel">0ms · Auto</span>
           <svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
         </button>
-        <button id="btnCopyId" class="icon-btn" title="Copy Re:Play Extension ID (for Re:Collector direct pairing)" aria-label="Copy Extension ID" style="width:auto;padding:0 6px;font-family:var(--font-mono);font-size:10px;font-weight:600;">ID</button>
+        <button id="btnCopyId" class="icon-btn dev-only" title="Copy Re:Play Extension ID (for Re:Collector direct pairing)" aria-label="Copy Extension ID" style="width:auto;padding:0 6px;font-family:var(--font-mono);font-size:10px;font-weight:600;">ID</button>
         <button id="btnTheme" class="icon-btn" title="Toggle Dark / Light Theme" aria-label="Toggle Theme">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="4"></circle>
@@ -44,7 +48,7 @@
     </div>
 
     <!-- Collapsible Execution Controls Studio Drawer -->
-    <section id="controlsDrawer" class="controls-drawer hidden" aria-label="Execution Controls">
+    <section id="controlsDrawer" class="controls-drawer hidden dev-only" aria-label="Execution Controls">
       <div class="controls-drawer-head">
         <span>Execution &amp; Interaction Controls</span>
         <button id="btnResetControls" class="flow-mini-btn" type="button" title="Reset controls to fast defaults">Reset</button>
@@ -101,15 +105,22 @@
         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"></polygon></svg>
         <span>Run</span><span class="kbd-hint">^↵</span>
       </button>
-      <input id="runRepeatInput" class="repeat-input" type="number" min="0" max="1000" value="1" title="Repeat count: 1 = once, N = N times, 0 = ∞ infinite loop until Stop" aria-label="Repeat Count" />
-      <button id="btnStep" class="btn" title="Execute next single step (Step-by-Step)">Step</button>
-      <button id="btnPause" class="btn" disabled title="Pause execution before next step (live debugger pause)"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></svg></button>
+      <input id="runRepeatInput" class="repeat-input dev-only" type="number" min="0" max="1000" value="1" title="Repeat count: 1 = once, N = N times, 0 = ∞ infinite loop until Stop" aria-label="Repeat Count" />
+      <button id="btnStep" class="btn dev-only" title="Execute next single step (Step-by-Step)">Step</button>
+      <button id="btnPause" class="btn dev-only" disabled title="Pause execution before next step (live debugger pause)"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></svg></button>
       <button id="btnStop" class="btn btn-danger" disabled title="Abort active execution immediately">Stop</button>
       <button id="btnRecord" class="btn btn-record" title="Record clicks, inputs & keys across all frames (Ctrl+Shift+R)"><svg class="rp-svg-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/></svg><span>Rec</span></button>
     </div>
 
     <!-- Re:Collector Bridge Bar -->
-    <div class="bridge-bar">
+    <div class="user-speed-bar user-only" role="group" aria-label="Playback Speed">
+      <span class="user-speed-label">Speed</span>
+      <button id="btnSpeedFast" class="speed-pill active" type="button">Fast</button>
+      <button id="btnSpeedNormal" class="speed-pill" type="button">Normal</button>
+      <button id="btnSpeedCareful" class="speed-pill" type="button">Careful</button>
+    </div>
+
+    <div class="bridge-bar dev-only">
       <button id="btnImportClip" class="btn btn-bridge" title="Auto-import Re:Collector Scenario, Element Picker Locator, or ARIA Snapshot Refs from clipboard">
         <svg class="rp-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Import Clipboard (Re:Collector)</span>
       </button>
@@ -141,18 +152,19 @@
     <!-- Segmented Navigation Tabs -->
     <nav class="tabs-bar" role="tablist">
       <button class="tab-btn active" data-tab="flow" role="tab" aria-selected="true">Flow</button>
-      <button class="tab-btn" data-tab="editor" role="tab" aria-selected="false">YAML</button>
-      <button class="tab-btn" data-tab="console" role="tab" aria-selected="false">
+      <button class="tab-btn dev-only" data-tab="editor" role="tab" aria-selected="false">YAML</button>
+      <button class="tab-btn dev-only" data-tab="console" role="tab" aria-selected="false">
         Logs <span id="logCount" class="tab-count">0</span>
       </button>
       <button class="tab-btn" data-tab="data" role="tab" aria-selected="false">
         Data <span id="dataCount" class="tab-count">0</span>
       </button>
-      <button class="tab-btn" data-tab="vars" role="tab" aria-selected="false">Vars</button>
+      <button class="tab-btn dev-only" data-tab="vars" role="tab" aria-selected="false">Vars</button>
     </nav>
 
     <!-- Tab 1: Interactive Visual Flow Builder -->
     <section id="tab-flow" class="tab-panel active">
+      <div id="userWorkflowGrid" class="user-wf-grid user-only"></div>
       <div class="flow-library-bar">
         <select id="flowLibrarySelect" class="select-input" aria-label="Saved Flows Library">
           <option value="">Saved Flows…</option>
@@ -169,11 +181,11 @@
         <div class="flow-topbar-acts">
           <button id="btnUndoFlow" class="btn btn-sm" disabled title="Undo visual edit (Ctrl+Z)"><svg class="rp-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button>
           <button id="btnRedoFlow" class="btn btn-sm" disabled title="Redo visual edit (Ctrl+Y)"><svg class="rp-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg></button>
-          <span id="flowMetaLabel" class="flow-meta-label">Click # for Breakpoint</span>
+          <span id="flowMetaLabel" class="flow-meta-label dev-only">Click # for Breakpoint</span>
         </div>
         <div class="flow-topbar-acts">
-          <button id="btnFlowExpandAll" class="btn btn-sm" title="Switch to raw YAML editor">Code &lt;/&gt;</button>
-          <button id="btnFlowExportPw" class="btn btn-sm btn-bridge" title="Export to Playwright (.spec.ts)"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg><span>PW</span></button>
+          <button id="btnFlowExpandAll" class="btn btn-sm dev-only" title="Switch to raw YAML editor">Code &lt;/&gt;</button>
+          <button id="btnFlowExportPw" class="btn btn-sm btn-bridge dev-only" title="Export to Playwright (.spec.ts)"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg><span>PW</span></button>
         </div>
       </div>
       <div id="flowCanvas" class="flow-canvas"></div>
@@ -242,7 +254,7 @@
         <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
       </div>
       <div id="logBox" class="log-box">
-        <div class="log-line info">Re:Play v5.1.2 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
+        <div class="log-line info">Re:Play v5.2.0 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
       </div>
     </section>
 

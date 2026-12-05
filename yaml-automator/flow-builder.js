@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.1.2 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * Re:Play v5.2.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
  * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
  * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
  * controls, and 1-click Smart Generalize to forEachElement.
@@ -314,7 +314,7 @@
         if (depth === 0 && typeof onRunFromHere === 'function') {
           acts.appendChild(mkAct('play', 'Run workflow starting from this step', () => {
             onRunFromHere(idx + implicitUrlOffset);
-          }, 'run-from'));
+          }, 'run-from dev-only'));
         }
         if (idx > 0) {
           acts.appendChild(mkAct('chevronUp', 'Move up', () => {
@@ -360,7 +360,7 @@
           if (meta.hasLoc) {
             const loc = getPrimaryLocator(param);
             const locRow = el('div', 'insp-row');
-            const kindSel = el('select', 'insp-select');
+            const kindSel = el('select', 'insp-select dev-only');
             ['CSS', 'Name', 'ID', 'XPath', 'Text', 'ref'].forEach((k) => {
               const opt = el('option', '', k);
               opt.value = k;
@@ -500,8 +500,8 @@
           // 3. Full Control Grid (Element Index nth, Delays, Interaction Mode, Typing Speed, Scroll, Retry)
           const grid = el('div', 'insp-grid');
 
-          const addGridInput = (labelText, curVal, placeholder, onApply) => {
-            const box = el('div', 'insp-field');
+          const addGridInput = (labelText, curVal, placeholder, onApply, extraCls = '') => {
+            const box = el('div', `insp-field ${extraCls}`.trim());
             box.appendChild(el('label', 'insp-label', labelText));
             const inp = el('input', 'insp-input');
             inp.type = 'text';
@@ -512,8 +512,8 @@
             grid.appendChild(box);
           };
 
-          const addGridSelect = (labelText, curVal, options, onApply) => {
-            const box = el('div', 'insp-field');
+          const addGridSelect = (labelText, curVal, options, onApply, extraCls = '') => {
+            const box = el('div', `insp-field ${extraCls}`.trim());
             box.appendChild(el('label', 'insp-label', labelText));
             const sel = el('select', 'insp-select');
             options.forEach(([val, lbl]) => {
@@ -559,7 +559,7 @@
               const obj = ensureObjectParam(list, idx, type);
               if (!v) delete obj.interactionMode;
               else obj.interactionMode = v;
-            });
+            }, 'dev-only');
           }
 
           if (meta.hasTyping) {
@@ -581,7 +581,7 @@
               const obj = ensureObjectParam(list, idx, type);
               if (!v) delete obj.scrollBehavior;
               else obj.scrollBehavior = v;
-            });
+            }, 'dev-only');
           }
 
           addGridInput('Auto-Retry', (param && typeof param === 'object') ? (param.retry ?? '') : '', '0–5', (v) => {
@@ -589,7 +589,7 @@
             const n = Number(v);
             if (!v || !Number.isFinite(n) || n <= 0) delete obj.retry;
             else obj.retry = Math.min(5, Math.floor(n));
-          });
+          }, 'dev-only');
 
           insp.appendChild(grid);
 

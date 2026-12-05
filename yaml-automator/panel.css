@@ -1477,3 +1477,145 @@ body[data-theme="light"] .insp-gen-text {
   min-width: 0;
   height: 26px;
 }
+
+/* === Re:Play v5.2.0 — Dual-Mode Studio (User | Dev) & Automa Workflow Cards === */
+body[data-mode="user"] .dev-only {
+  display: none !important;
+}
+body[data-mode="dev"] .user-only {
+  display: none !important;
+}
+body[data-mode="user"] .controls-grid {
+  grid-template-columns: 1.5fr 1fr 1fr;
+}
+body[data-mode="user"] .flow-num {
+  pointer-events: none;
+}
+
+.mode-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  gap: 2px;
+}
+.mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.mode-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(99, 102, 241, 0.45);
+}
+
+.user-speed-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 12px 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.user-speed-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-dim);
+  margin-right: auto;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.speed-pill {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+.speed-pill.active,
+.speed-pill:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: rgba(99, 102, 241, 0.16);
+}
+
+/* Automa-style Saved Workflow Cards Dashboard */
+.user-wf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.user-wf-grid:empty {
+  display: none;
+}
+.user-wf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+}
+.user-wf-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+.user-wf-card.active {
+  border-color: var(--accent);
+  background: rgba(99, 102, 241, 0.11);
+}
+.user-wf-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-wf-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.user-wf-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+.user-wf-run {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  background: rgba(99, 102, 241, 0.16);
+  color: var(--accent);
+  cursor: pointer;
+}
+.user-wf-run:hover {
+  background: var(--accent);
+  color: #ffffff;
+}

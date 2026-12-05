@@ -57,6 +57,94 @@
   const saveFlowNameInput = $('saveFlowNameInput');
   const btnConfirmSaveFlow = $('btnConfirmSaveFlow');
   const btnCancelSaveFlow = $('btnCancelSaveFlow');
+  const btnModeUser = $('btnModeUser');
+  const btnModeDev = $('btnModeDev');
+  const btnSpeedFast = $('btnSpeedFast');
+  const btnSpeedNormal = $('btnSpeedNormal');
+  const btnSpeedCareful = $('btnSpeedCareful');
+  const userWorkflowGrid = $('userWorkflowGrid');
+
+  let currentUiMode = 'user';
+
+  function applyUiMode(mode, persist = true) {
+    currentUiMode = mode === 'dev' ? 'dev' : 'user';
+    document.body.dataset.mode = currentUiMode;
+    btnModeUser?.classList.toggle('active', currentUiMode === 'user');
+    btnModeDev?.classList.toggle('active', currentUiMode === 'dev');
+    if (currentUiMode === 'user') {
+      controlsDrawer?.classList.add('hidden');
+      const activeTab = document.querySelector('.tab-btn.active')?.dataset?.tab;
+      if (activeTab !== 'flow' && activeTab !== 'data') switchTab('flow');
+    }
+    if (persist) chrome.storage?.local?.set?.({ [STORAGE_KEYS.MODE]: currentUiMode });
+  }
+
+  function applyUserSpeedPreset(preset) {
+    [btnSpeedFast, btnSpeedNormal, btnSpeedCareful].forEach((b) => b?.classList.remove('active'));
+    if (preset === 'normal') {
+      btnSpeedNormal?.classList.add('active');
+      applyRunControlsUI({ stepDelayMs: 250, jitterPct: 10, interactionMode: 'auto', typingDelayMs: 25, scrollBehavior: 'instant', onError: 'stop' });
+    } else if (preset === 'careful') {
+      btnSpeedCareful?.classList.add('active');
+      applyRunControlsUI({ stepDelayMs: 650, jitterPct: 20, interactionMode: 'auto', typingDelayMs: 55, scrollBehavior: 'smooth', onError: 'pause' });
+    } else {
+      btnSpeedFast?.classList.add('active');
+      applyRunControlsUI({ stepDelayMs: 0, jitterPct: 0, interactionMode: 'auto', typingDelayMs: 0, scrollBehavior: 'instant', onError: 'stop' });
+    }
+    saveRunControls();
+  }
+
+  function renderUserWorkflowCards(activeName = '') {
+    if (!userWorkflowGrid) return;
+    userWorkflowGrid.innerHTML = '';
+    const names = Object.keys(savedFlows).sort((a, b) => a.localeCompare(b));
+    names.forEach((name) => {
+      const card = document.createElement('div');
+      card.className = `user-wf-card${name === activeName ? ' active' : ''}`;
+      const title = document.createElement('div');
+      title.className = 'user-wf-title';
+      title.textContent = name;
+      const foot = document.createElement('div');
+      foot.className = 'user-wf-foot';
+      let stepCnt = 0;
+      try {
+        const parsed = Core.parseYamlDocument(savedFlows[name], window.jsyaml);
+        if (parsed.ok) stepCnt = Core.normalizeActions(parsed).steps.length;
+      } catch {}
+      const meta = document.createElement('span');
+      meta.className = 'user-wf-meta';
+      meta.textContent = `${stepCnt} step${stepCnt === 1 ? '' : 's'}`;
+      const runBtn = document.createElement('button');
+      runBtn.type = 'button';
+      runBtn.className = 'user-wf-run';
+      runBtn.title = `Run "${name}" now`;
+      if (window.RePlayIcons) runBtn.appendChild(window.RePlayIcons.createIcon('play', 11));
+      runBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        loadSavedFlowByName(name);
+        btnRun?.click();
+      });
+      foot.append(meta, runBtn);
+      card.append(title, foot);
+      card.addEventListener('click', () => loadSavedFlowByName(name));
+      userWorkflowGrid.appendChild(card);
+    });
+  }
+
+  function loadSavedFlowByName(name) {
+    if (!name || !savedFlows[name]) return;
+    pushUndoSnapshot(yamlEditor.value);
+    yamlEditor.value = savedFlows[name];
+    stepCursor = 0;
+    chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+    refreshScenarioDropdown();
+    updateEditorGutter();
+    syncFlowFromYaml();
+    if (flowLibrarySelect) flowLibrarySelect.value = name;
+    if (btnDeleteFromLib) btnDeleteFromLib.style.display = '';
+    renderUserWorkflowCards(name);
+    showToast(`Loaded "${name}".`);
+  }
   const btnUndoFlow = $('btnUndoFlow');
   const btnRedoFlow = $('btnRedoFlow');
 
@@ -91,6 +179,7 @@
       flowLibrarySelect.appendChild(opt);
     });
     if (btnDeleteFromLib) btnDeleteFromLib.style.display = flowLibrarySelect.value ? '' : 'none';
+    renderUserWorkflowCards(selectedName || flowLibrarySelect.value);
   }
 
   let flowBuilder = null;
@@ -200,7 +289,8 @@
     REFS: 'replay_external_refs',
     HANDOFF: 'replay_pending_handoff',
     CONTROLS: 'replay_run_controls',
-    LIBRARY: 'replay_saved_flows'
+    LIBRARY: 'replay_saved_flows',
+    MODE: 'replay_ui_mode'
   };
 
   // --- Utilities ---
@@ -1090,6 +1180,14 @@
       chrome.storage.local.get(Object.values(STORAGE_KEYS), (res) => resolve(res || {}));
     });
 
+    const initMode = stored[STORAGE_KEYS.MODE] || 'user';
+    applyUiMode(initMode, false);
+    btnModeUser?.addEventListener('click', () => applyUiMode('user'));
+    btnModeDev?.addEventListener('click', () => applyUiMode('dev'));
+    btnSpeedFast?.addEventListener('click', () => applyUserSpeedPreset('fast'));
+    btnSpeedNormal?.addEventListener('click', () => applyUserSpeedPreset('normal'));
+    btnSpeedCareful?.addEventListener('click', () => applyUserSpeedPreset('careful'));
+
     const initTheme = stored[STORAGE_KEYS.THEME] || 'dark';
     document.body.dataset.theme = initTheme;
     updateThemeIcon(initTheme);
@@ -1103,7 +1201,13 @@
       chrome.storage?.local?.remove?.(STORAGE_KEYS.HANDOFF);
     }
 
-    applyRunControlsUI(stored[STORAGE_KEYS.CONTROLS]);
+    const stCtrl = stored[STORAGE_KEYS.CONTROLS] || {};
+    applyRunControlsUI(stCtrl);
+    if (stCtrl.stepDelayMs >= 500) {
+      btnSpeedFast?.classList.remove('active'); btnSpeedCareful?.classList.add('active');
+    } else if (stCtrl.stepDelayMs >= 150) {
+      btnSpeedFast?.classList.remove('active'); btnSpeedNormal?.classList.add('active');
+    }
 
     savedFlows = (stored[STORAGE_KEYS.LIBRARY] && typeof stored[STORAGE_KEYS.LIBRARY] === 'object') ? stored[STORAGE_KEYS.LIBRARY] : {};
     renderLibraryDropdown();
