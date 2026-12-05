@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.3.1 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.4.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -117,13 +117,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.3.1' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.4.0' });
   });
   return true;
 });
 
 
-// --- v5.3.1: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.4.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -1634,7 +1634,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v5.3.1: Self-Healing Semantic Locator Fallback ---
+  // --- v5.4.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -2208,7 +2208,7 @@ function injectSmartRecorder() {
 }
 
 
-// --- v5.3.1: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
+// --- v5.4.0: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
 function injectElementPicker() {
   if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') {
     window.__REPLAY_PICKER_CLEANUP__();
@@ -2217,7 +2217,7 @@ function injectElementPicker() {
   overlay.id = '__replay_picker_box__';
   Object.assign(overlay.style, {
     position: 'fixed', pointerEvents: 'none', zIndex: '2147483646',
-    border: '2px solid #6366f1', background: 'rgba(99, 102, 241, 0.14)',
+    border: '2px solid #10b981', background: 'rgba(16, 185, 129, 0.14)',
     borderRadius: '4px', transition: 'all 0.05s ease', display: 'none'
   });
   const tip = document.createElement('div');
@@ -2225,7 +2225,7 @@ function injectElementPicker() {
   Object.assign(tip.style, {
     position: 'fixed', pointerEvents: 'none', zIndex: '2147483647',
     background: '#0f172a', color: '#f8fafc', fontSize: '11px', fontFamily: 'monospace',
-    padding: '3px 7px', borderRadius: '5px', border: '1px solid #6366f1',
+    padding: '3px 7px', borderRadius: '5px', border: '1px solid #10b981',
     boxShadow: '0 4px 12px rgba(0,0,0,0.35)', display: 'none', maxWidth: '340px',
     whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
   });
