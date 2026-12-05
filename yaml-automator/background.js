@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.2.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.3.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -117,13 +117,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.2.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.3.0' });
   });
   return true;
 });
 
 
-// --- v5.2.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.3.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -291,6 +291,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     sendLog('Stop requested — aborting active step...', 'warn');
     sendResponse({ status: 'stopping' });
+    return true;
+  }
+
+  if (msg.type === 'COUNT_ELEMENTS') {
+    resolveTargetTab(msg.tabId).then(async (tab) => {
+      assertScriptableUrl(tab.url);
+      const res = await execPageAction(tab.id, 'countElements', { locators: msg.locators || [], frame: msg.frame || null });
+      sendResponse({ ok: true, count: Number(res?.count) || 0 });
+    }).catch((err) => sendResponse({ ok: false, count: 0, error: err.message }));
     return true;
   }
 
@@ -802,9 +811,11 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const prevLoopIdx = sessionVars.loop_index;
     sendLog(`${prefix} ×${isInf ? '∞' : times} (${body.length} step(s)/iter)`, 'info');
     try {
+      const delayBetween = parseDurationMs(param?.delayBetween, 0);
       for (let iter = 1; iter <= times; iter++) {
         if (isAborted) throw new Error('Aborted');
         sessionVars.loop_index = String(iter);
+        broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'repeat', current: iter, total: isInf ? 0 : times });
         sendLog(`  ↳ repeat iteration ${iter}/${isInf ? '∞' : times}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
@@ -814,8 +825,9 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
             throw new Error(`repeat[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
           }
         }
-        if (isInf) {
-          const ok = await interruptibleSleep(50);
+        const gapMs = delayBetween > 0 ? delayBetween : (isInf ? 50 : 0);
+        if (gapMs > 0 && (isInf || iter < times)) {
+          const ok = await interruptibleSleep(gapMs);
           if (!ok) throw new Error('Aborted');
         }
       }
@@ -823,7 +835,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
       if (prevLoopIdx === undefined) delete sessionVars.loop_index;
       else sessionVars.loop_index = prevLoopIdx;
     }
-    return { detail: `repeated ${times}x` };
+    return { detail: `repeated ${isInf ? '∞' : times + 'x'}` };
   }
 
   if (type === 'whileVisible') {
@@ -847,6 +859,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
         if (!check.found || !check.visible) break;
         ran++;
         sessionVars.loop_index = String(iter);
+        broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'whileVisible', current: iter, total: isInf ? 0 : maxIt });
         sendLog(`  ↳ whileVisible iteration ${iter}/${isInf ? '∞' : maxIt}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
@@ -856,8 +869,9 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
             throw new Error(`whileVisible[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
           }
         }
-        if (isInf) {
-          const ok = await interruptibleSleep(50);
+        const wvGap = parseDurationMs(param?.delayBetween, 0) || (isInf ? 50 : 0);
+        if (wvGap > 0) {
+          const ok = await interruptibleSleep(wvGap);
           if (!ok) throw new Error('Aborted');
         }
       }
@@ -893,6 +907,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
         if (isAborted) throw new Error('Aborted');
         sessionVars.loop_index = String(iter);
         if (isScoped) sessionVars.__scope = { locators: locs, nth: iter };
+        broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'forEachElement', current: iter, total: limit, scoped: isScoped });
         sendLog(`  ↳ element ${iter}/${limit}${isScoped ? ' (scoped)' : ''}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
@@ -901,6 +916,11 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
           if (!subOut.ok && !sub.continueOnError) {
             throw new Error(`forEachElement[#${iter}] step [${sub.type}] failed: ${subOut.error}`);
           }
+        }
+        const feeGap = parseDurationMs(param?.delayBetween, 0);
+        if (feeGap > 0 && iter < limit) {
+          const ok = await interruptibleSleep(feeGap);
+          if (!ok) throw new Error('Aborted');
         }
       }
     } finally {
@@ -927,6 +947,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
         if (isAborted) throw new Error('Aborted');
         sessionVars.loop_index = String(idx + 1);
         sessionVars[asVar] = String(items[idx] ?? '');
+        broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'forEach', current: idx + 1, total: items.length });
         sendLog(`  ↳ forEach ${idx + 1}/${items.length}: ${asVar}="${sessionVars[asVar].slice(0, 40)}"`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
@@ -935,6 +956,11 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
           if (!subOut.ok && !sub.continueOnError) {
             throw new Error(`forEach[#${idx + 1}] step [${sub.type}] failed: ${subOut.error}`);
           }
+        }
+        const feGap = parseDurationMs(param?.delayBetween, 0);
+        if (feGap > 0 && idx < items.length - 1) {
+          const ok = await interruptibleSleep(feGap);
+          if (!ok) throw new Error('Aborted');
         }
       }
     } finally {
@@ -1588,7 +1614,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v5.2.0: Self-Healing Semantic Locator Fallback ---
+  // --- v5.3.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -2162,7 +2188,7 @@ function injectSmartRecorder() {
 }
 
 
-// --- v5.2.0: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
+// --- v5.3.0: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
 function injectElementPicker() {
   if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') {
     window.__REPLAY_PICKER_CLEANUP__();

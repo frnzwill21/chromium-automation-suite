@@ -1091,6 +1091,10 @@
         healed: msg.healed,
         error: msg.error
       });
+    } else if (msg.type === 'LOOP_PROGRESS') {
+      flowBuilder?.setLoopProgress?.(msg.stepIndex, msg.current, msg.total);
+      const totLbl = msg.total > 0 ? `${msg.current}/${msg.total}` : `#${msg.current}`;
+      progressStepLabel.textContent = `${msg.loopType}: iteration ${totLbl}`;
     } else if (msg.type === 'EXTRACTED_DATA' && msg.row) {
       extractedRows.push(msg.row);
       renderDataTable();
@@ -1232,6 +1236,13 @@
           chrome.runtime.sendMessage({ type: 'HIGHLIGHT_LOCATORS', locators, nth, tabId: activeTabId }, (res) => {
             if (res?.ok) showToast('Element highlighted on active page!');
             else showToast(res?.error || 'Element not found on active page.', 'err');
+          });
+        },
+        onCountElements: async (locators, cb) => {
+          await refreshActiveTab();
+          chrome.runtime.sendMessage({ type: 'COUNT_ELEMENTS', locators, tabId: activeTabId }, (res) => {
+            if (res?.ok) cb(res.count, null);
+            else cb(0, res?.error || 'Count failed');
           });
         },
         onPickElement: async (cb) => {

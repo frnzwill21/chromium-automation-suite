@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.2.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * Re:Play v5.3.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
  * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
  * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
  * controls, and 1-click Smart Generalize to forEachElement.
@@ -127,7 +127,7 @@
     return loc.value || meta.label;
   }
 
-  function createFlowBuilder({ container, onYamlChange, onTestLocator, onPickElement, onRunFromHere, onNotify }) {
+  function createFlowBuilder({ container, onYamlChange, onTestLocator, onPickElement, onCountElements, onRunFromHere, onNotify }) {
     let currentDoc = null;
     let currentScenarioName = null;
     let currentReqIdx = 0;
@@ -268,6 +268,9 @@
           }
           if (param.typingDelay > 0) {
             titleRow.appendChild(el('span', 'flow-chip chip-delay', `${param.typingDelay}ms/ch`));
+          }
+          if (param.delayBetween) {
+            titleRow.appendChild(el('span', 'flow-chip chip-delay', `gap ${param.delayBetween}`));
           }
           if (param.retry > 0) {
             titleRow.appendChild(el('span', 'flow-chip', `retry ${param.retry}`));
@@ -497,6 +500,141 @@
             insp.appendChild(valRow);
           }
 
+          // 2b. Interactive Loop Studio Controls (Quick Pills, Live Count, Tag List Editor)
+          if (meta.isLoop) {
+            const loopCtrl = el('div', 'loop-interactive-box');
+
+            if (type === 'repeat') {
+              const curT = (param && typeof param === 'object') ? (param.times ?? 1) : 1;
+              const isInf = curT === 0 || String(curT).toLowerCase() === 'infinite';
+              const row = el('div', 'loop-pill-row');
+              row.appendChild(el('span', 'insp-label', 'Quick Repeat:'));
+              [[3, '3×'], [5, '5×'], [10, '10×'], [25, '25×'], [0, '∞']].forEach(([val, lbl]) => {
+                const b = el('button', `loop-qpill${(val === 0 ? isInf : Number(curT) === val) ? ' active' : ''}`, lbl);
+                b.type = 'button';
+                b.addEventListener('click', () => {
+                  const obj = ensureObjectParam(list, idx, type);
+                  obj.times = val === 0 ? 'infinite' : val;
+                  commitDoc(); rerender();
+                });
+                row.appendChild(b);
+              });
+              loopCtrl.appendChild(row);
+            }
+
+            if (type === 'whileVisible') {
+              const curM = (param && typeof param === 'object') ? (param.maxIterations ?? 15) : 15;
+              const isInf = curM === 0 || String(curM).toLowerCase() === 'infinite';
+              const row = el('div', 'loop-pill-row');
+              row.appendChild(el('span', 'insp-label', 'Max Runs:'));
+              [[10, '10'], [25, '25'], [50, '50'], [0, '∞']].forEach(([val, lbl]) => {
+                const b = el('button', `loop-qpill${(val === 0 ? isInf : Number(curM) === val) ? ' active' : ''}`, lbl);
+                b.type = 'button';
+                b.addEventListener('click', () => {
+                  const obj = ensureObjectParam(list, idx, type);
+                  obj.maxIterations = val;
+                  commitDoc(); rerender();
+                });
+                row.appendChild(b);
+              });
+              loopCtrl.appendChild(row);
+            }
+
+            if (type === 'forEachElement') {
+              const row = el('div', 'loop-pill-row');
+              const btnCount = el('button', 'btn btn-sm btn-bridge');
+              btnCount.type = 'button';
+              btnCount.append(mkIcon('target', 11), el('span', '', 'Count on Page'));
+              const countBadge = el('span', 'loop-count-result', '');
+              btnCount.addEventListener('click', () => {
+                if (typeof onCountElements !== 'function') return;
+                const loc = getPrimaryLocator(list[idx][type]);
+                if (!loc.value || loc.kind === 'ref') { countBadge.textContent = 'Set selector first'; return; }
+                countBadge.textContent = 'Counting…';
+                onCountElements([{ [loc.kind]: loc.value }], (cnt, err) => {
+                  if (err) { countBadge.textContent = err; countBadge.className = 'loop-count-result is-zero'; }
+                  else {
+                    countBadge.textContent = `Matched ${cnt}`;
+                    countBadge.className = `loop-count-result ${cnt > 0 ? 'is-ok' : 'is-zero'}`;
+                  }
+                });
+              });
+              row.append(btnCount, countBadge);
+              loopCtrl.appendChild(row);
+
+              const maxRow = el('div', 'loop-pill-row');
+              maxRow.appendChild(el('span', 'insp-label', 'Limit:'));
+              const curMax = (param && typeof param === 'object' && param.maxItems !== undefined) ? Number(param.maxItems) : 200;
+              [[0, 'All'], [5, '5'], [10, '10'], [50, '50']].forEach(([val, lbl]) => {
+                const b = el('button', `loop-qpill${curMax === val ? ' active' : ''}`, lbl);
+                b.type = 'button';
+                b.addEventListener('click', () => {
+                  const obj = ensureObjectParam(list, idx, type);
+                  obj.maxItems = val;
+                  commitDoc(); rerender();
+                });
+                maxRow.appendChild(b);
+              });
+              loopCtrl.appendChild(maxRow);
+            }
+
+            if (type === 'forEach') {
+              const obj = ensureObjectParam(list, idx, type);
+              if (!Array.isArray(obj.items)) obj.items = [];
+              const tagWrap = el('div', 'loop-tags-wrap');
+              obj.items.forEach((itemVal, tIdx) => {
+                const chip = el('span', 'loop-item-chip');
+                chip.appendChild(el('span', '', String(itemVal)));
+                const rm = el('button', 'loop-item-rm', '×');
+                rm.type = 'button';
+                rm.title = 'Remove item';
+                rm.addEventListener('click', () => {
+                  obj.items.splice(tIdx, 1);
+                  commitDoc(); rerender();
+                });
+                chip.appendChild(rm);
+                tagWrap.appendChild(chip);
+              });
+              loopCtrl.appendChild(tagWrap);
+
+              const addRow = el('div', 'insp-row');
+              const addInp = el('input', 'insp-input');
+              addInp.type = 'text';
+              addInp.placeholder = 'Add item value (press Enter)…';
+              const addBtn = el('button', 'btn btn-sm btn-primary', 'Add');
+              addBtn.type = 'button';
+              const doAdd = () => {
+                const v = addInp.value.trim();
+                if (!v) return;
+                obj.items.push(v);
+                commitDoc(); rerender();
+              };
+              addBtn.addEventListener('click', doAdd);
+              addInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doAdd(); } });
+              addRow.append(addInp, addBtn);
+              loopCtrl.appendChild(addRow);
+            }
+
+            // Delay between iterations for ALL loop types
+            const gapRow = el('div', 'insp-field');
+            gapRow.appendChild(el('label', 'insp-label', 'Delay between iterations (ms)'));
+            const gapInp = el('input', 'insp-input');
+            gapInp.type = 'text';
+            gapInp.value = (param && typeof param === 'object' && param.delayBetween) ? String(param.delayBetween) : '';
+            gapInp.placeholder = '0 (e.g. 250ms)';
+            gapInp.addEventListener('change', () => {
+              const obj = ensureObjectParam(list, idx, type);
+              const v = gapInp.value.trim();
+              if (!v || v === '0') delete obj.delayBetween;
+              else obj.delayBetween = /^\d+$/.test(v) ? `${v}ms` : v;
+              commitDoc(); rerender();
+            });
+            gapRow.appendChild(gapInp);
+            loopCtrl.appendChild(gapRow);
+
+            insp.appendChild(loopCtrl);
+          }
+
           // 3. Full Control Grid (Element Index nth, Delays, Interaction Mode, Typing Speed, Scroll, Retry)
           const grid = el('div', 'insp-grid');
 
@@ -641,13 +779,18 @@
           if (!Array.isArray(param.actions)) param.actions = [];
           const nested = el('div', 'flow-nested');
           nested.appendChild(renderList(param.actions, `${pathKey}.actions`, depth + 1));
-          const addChildBtn = el('button', 'flow-add-child', '+ Add step inside loop');
-          addChildBtn.type = 'button';
-          addChildBtn.addEventListener('click', () => {
-            param.actions.push(QUICK_STEP_TEMPLATES.click());
-            commitDoc(); rerender();
+          const childBar = el('div', 'flow-child-palette');
+          [['click', 'click', '+ Click'], ['type', 'type', '+ Type'], ['select', 'select', '+ Select'], ['pauseFor', 'clock', '+ Delay'], ['ifValue', 'gitBranch', '+ If Value']].forEach(([tplKey, iconName, lbl]) => {
+            const b = el('button', 'flow-add-child');
+            b.type = 'button';
+            b.append(mkIcon(iconName, 10), el('span', '', lbl));
+            b.addEventListener('click', () => {
+              param.actions.push(QUICK_STEP_TEMPLATES[tplKey]());
+              commitDoc(); rerender();
+            });
+            childBar.appendChild(b);
           });
-          nested.appendChild(addChildBtn);
+          nested.appendChild(childBar);
           card.appendChild(nested);
         } else if (meta.isBranch && param && typeof param === 'object') {
           if (!Array.isArray(param.then)) param.then = [];
@@ -780,7 +923,21 @@
       container.querySelectorAll('[class*="chip-live-"]').forEach((c) => c.remove());
     }
 
-    return { loadFromYaml, setStepStatus, clearStatuses, rerender };
+    function setLoopProgress(stepIdx, current, total) {
+      const cardIdx = stepIdx - implicitUrlOffset;
+      if (cardIdx < 0) return;
+      const card = container.querySelector(`.flow-list > .flow-card[data-path="${cardIdx}"]`);
+      if (!card) return;
+      let chip = card.querySelector('.flow-title-row .chip-live-loop');
+      if (!chip) {
+        chip = el('span', 'flow-chip chip-live-loop');
+        const row = card.querySelector('.flow-title-row');
+        if (row) row.appendChild(chip);
+      }
+      chip.textContent = total > 0 ? `Iter ${current}/${total}` : `Iter #${current}`;
+    }
+
+    return { loadFromYaml, setStepStatus, setLoopProgress, clearStatuses, rerender };
   }
 
   root.RePlayFlowBuilder = { createFlowBuilder, ACTION_META };
