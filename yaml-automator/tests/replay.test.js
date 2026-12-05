@@ -19,7 +19,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v5.3.0 Automated Test Suite ===');
+console.log('=== Re:Play v5.3.1 Automated Test Suite ===');
 
 // 1. Re:Collector Compatibility Tests
 test('Re:Collector Captured Interactive Flow parses cleanly (go + pauseFor + click + pressKey Escape)', () => {
@@ -158,7 +158,7 @@ scenarios:
   assert.deepStrictEqual(norm.missingVars, ['PASSWORD']);
 });
 
-// 4. v5.3.0 Batch CSV/JSON Data-Driven Loops
+// 4. v5.3.1 Batch CSV/JSON Data-Driven Loops
 test('parseDatasetCsv handles RFC-4180 quoted commas, escaped quotes, BOM, and CRLF', () => {
   const csv = '\uFEFFNISN,NAMA,CATATAN\r\n001,"Budi, Santoso","Nilai ""A"""\r\n002,Siti,Lulus\r\n';
   const rows = Core.parseDatasetCsv(csv);
@@ -283,7 +283,7 @@ test('All built-in Re:Play presets parse and normalize with 0 unknown actions', 
   }
 });
 
-// 9. Static Architecture & Manifest Integrity Checks (v5.3.0)
+// 9. Static Architecture & Manifest Integrity Checks (v5.3.1)
 test('background.js contains allFrames iframe engine, captureVisibleTab, onMessageExternal, Shadow DOM & React/Radix hooks', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   assert.ok(bg.includes('allFrames: true'), 'Missing cross-frame iframe execution');
@@ -297,11 +297,11 @@ test('background.js contains allFrames iframe engine, captureVisibleTab, onMessa
   assert.ok(bg.includes('interruptibleSleep'), 'Missing instant abort sleep');
 });
 
-test('manifest.json is valid MV3 with Re:Play v5.3.0 branding, icons 16/48/128, commands & contextMenus', () => {
+test('manifest.json is valid MV3 with Re:Play v5.3.1 branding, icons 16/48/128, commands & contextMenus', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   assert.strictEqual(manifest.manifest_version, 3);
   assert.strictEqual(manifest.name, 'Re:Play');
-  assert.strictEqual(manifest.version, '5.3.0');
+  assert.strictEqual(manifest.version, '5.3.1');
   assert.ok(manifest.icons['16'] && manifest.icons['48'] && manifest.icons['128']);
   assert.ok(manifest.permissions.includes('contextMenus'));
   assert.ok(manifest.commands['open-sidepanel'] && manifest.commands['toggle-record']);
@@ -312,8 +312,8 @@ test('manifest.json is valid MV3 with Re:Play v5.3.0 branding, icons 16/48/128, 
 });
 
 
-// 10. v5.3.0 Control Flow (ifVisible/ifExists, continueOnError, storeVar, waitForNetworkIdle)
-test('v5.3.0 Control Flow parses ifVisible branches, continueOnError, storeVar & waitForNetworkIdle without false missingVar warnings', () => {
+// 10. v5.3.1 Control Flow (ifVisible/ifExists, continueOnError, storeVar, waitForNetworkIdle)
+test('v5.3.1 Control Flow parses ifVisible branches, continueOnError, storeVar & waitForNetworkIdle without false missingVar warnings', () => {
   const cfYaml = `
 scenarios:
   control_flow_test:
@@ -355,7 +355,7 @@ scenarios:
 });
 
 
-test('v5.3.0 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSessionVars & editor white-space: pre', () => {
+test('v5.3.1 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSessionVars & editor white-space: pre', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '../panel.css'), 'utf8');
   assert.ok(bg.includes('async function runNavigationAndWait('), 'Missing race-free runNavigationAndWait');
@@ -365,7 +365,7 @@ test('v5.3.0 critic fixes: race-free runNavigationAndWait, skipTopFrame, stepSes
 });
 
 
-test('v5.3.0 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, batch skip progress & scoped ifVisible', () => {
+test('v5.3.1 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, batch skip progress & scoped ifVisible', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
   assert.ok(bg.includes('Recorder re-attached after navigation'), 'Missing recorder auto-reattach on navigation');
@@ -375,7 +375,7 @@ test('v5.3.0 critic ronde 2 fixes: recorder auto-reattach, shortcut YAML flush, 
 });
 
 
-test('v5.3.0 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key auto-save dispatch', () => {
+test('v5.3.1 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key auto-save dispatch', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
   assert.ok(bg.includes('chrome.tabs?.onRemoved?.addListener'), 'Missing tabs.onRemoved recording cleanup');
@@ -383,7 +383,7 @@ test('v5.3.0 critic ronde 3 fixes: tabs.onRemoved recorder cleanup & Tab key aut
 });
 
 
-test('v5.3.0 Playwright export compiles Re:Play YAML (including ifVisible & pressKey) into runnable .spec.ts', () => {
+test('v5.3.1 Playwright export compiles Re:Play YAML (including ifVisible & pressKey) into runnable .spec.ts', () => {
   const parsed = Core.parseYamlDocument(Core.PRESETS.recollector_bridge.yaml, jsyaml);
   const res = Core.exportToPlaywright(parsed);
   assert.strictEqual(res.ok, true);
@@ -393,7 +393,7 @@ test('v5.3.0 Playwright export compiles Re:Play YAML (including ifVisible & pres
   assert.ok(res.code.includes("await expect("));
 });
 
-test('v5.3.0 Visual HTML Trace Report renders timeline bars, HEALED badges & escapes XSS', () => {
+test('v5.3.1 Visual HTML Trace Report renders timeline bars, HEALED badges & escapes XSS', () => {
   const html = Core.buildTraceHtmlReport({
     status: 'completed',
     durationMs: 420,
@@ -410,7 +410,7 @@ test('v5.3.0 Visual HTML Trace Report renders timeline bars, HEALED badges & esc
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
 });
 
-test('v5.3.0 manifest & background include alarms scheduler, webhook delivery & selfHealElement', () => {
+test('v5.3.1 manifest & background include alarms scheduler, webhook delivery & selfHealElement', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   assert.ok(manifest.permissions.includes('alarms'), 'Missing alarms permission');
@@ -420,7 +420,7 @@ test('v5.3.0 manifest & background include alarms scheduler, webhook delivery & 
 });
 
 
-test('v5.3.0 expandable & popup recorder auto-inserts waitForVisible + retry: 1 and detects [aria-expanded]/[data-state]', () => {
+test('v5.3.1 expandable & popup recorder auto-inserts waitForVisible + retry: 1 and detects [aria-expanded]/[data-state]', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   assert.ok(bg.includes('[aria-expanded], [aria-haspopup], [data-state]'), 'Missing expandable attributes in recorder closest()');
   const events = [
@@ -438,7 +438,7 @@ test('v5.3.0 expandable & popup recorder auto-inserts waitForVisible + retry: 1 
 });
 
 
-test('v5.3.0 red-team hardening: Playwright unique/safe identifiers, CSV prototype denylist & formula neutralization', () => {
+test('v5.3.1 red-team hardening: Playwright unique/safe identifiers, CSV prototype denylist & formula neutralization', () => {
   // 1. Duplicate saveAs + reserved keyword + leading digit
   const yaml = `
 scenarios:
@@ -465,7 +465,7 @@ scenarios:
 });
 
 
-test('v5.3.0 red-team ronde 2: JSON prototype denylist, Playwright dynamic template vars & webhook AbortController timeout', () => {
+test('v5.3.1 red-team ronde 2: JSON prototype denylist, Playwright dynamic template vars & webhook AbortController timeout', () => {
   const evilJson = '[{"__proto__":{"p":1},"constructor":"bad","prototype":"bad","URL":"https://example.com"}]';
   const ds = Core.parseDatasetInput(evilJson, 'evil.json');
   assert.strictEqual(ds.ok, true);
@@ -488,7 +488,7 @@ scenarios:
 });
 
 
-test('v5.3.0 UI/UX polish: 2-tier editor toolbar, + Step snippet inserter, collapsible Vars drawers & in-panel shortcuts', () => {
+test('v5.3.1 UI/UX polish: 2-tier editor toolbar, + Step snippet inserter, collapsible Vars drawers & in-panel shortcuts', () => {
   const html = fs.readFileSync(path.join(__dirname, '../panel.html'), 'utf8');
   const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
   assert.ok(html.includes('id="insertStepSelect"'), 'Missing + Step quick inserter');
@@ -497,7 +497,7 @@ test('v5.3.0 UI/UX polish: 2-tier editor toolbar, + Step snippet inserter, colla
 });
 
 
-test('v5.3.0 full-interaction: hover, scrollTo, dragAndDrop & pauseForUser record, compile & export to Playwright', () => {
+test('v5.3.1 full-interaction: hover, scrollTo, dragAndDrop & pauseForUser record, compile & export to Playwright', () => {
   const events = [
     { type: 'hover', name: '', css: '.nav-dropdown', xpath: '//li[1]' },
     { type: 'click', name: '', css: '.nav-dropdown a.sub', xpath: '//a[1]' },
@@ -519,7 +519,7 @@ test('v5.3.0 full-interaction: hover, scrollTo, dragAndDrop & pauseForUser recor
 });
 
 
-test('v5.3.0 native loops: repeat, whileVisible, forEach & UI repeatCount compile and export to Playwright', () => {
+test('v5.3.1 native loops: repeat, whileVisible, forEach & UI repeatCount compile and export to Playwright', () => {
   const loopYaml = `
 scenarios:
   loop_demo:
@@ -559,7 +559,7 @@ scenarios:
 });
 
 
-test('v5.3.0 loop critic fixes: forEach blocks __proto__ as-name & background restores nested loop_index', () => {
+test('v5.3.1 loop critic fixes: forEach blocks __proto__ as-name & background restores nested loop_index', () => {
   const evilForEach = `
 scenarios:
   s:
@@ -580,7 +580,7 @@ scenarios:
 });
 
 
-test('v5.3.0 infinite loops: repeat times:infinite & whileVisible maxIterations:0 compile and export cleanly', () => {
+test('v5.3.1 infinite loops: repeat times:infinite & whileVisible maxIterations:0 compile and export cleanly', () => {
   const infYaml = `
 scenarios:
   inf_demo:
@@ -609,7 +609,7 @@ scenarios:
 });
 
 
-test('v5.3.0 infinite-loop safety: empty-body guard, 50ms yield, dataset mutual exclusion & 500-line log cap', () => {
+test('v5.3.1 infinite-loop safety: empty-body guard, 50ms yield, dataset mutual exclusion & 500-line log cap', () => {
   const bg = fs.readFileSync(path.join(__dirname, '../background.js'), 'utf8');
   const pjs = fs.readFileSync(path.join(__dirname, '../panel.js'), 'utf8');
   assert.ok(bg.includes('Infinite repeat requires at least 1 action.'), 'Missing empty infinite repeat guard');
@@ -619,7 +619,7 @@ test('v5.3.0 infinite-loop safety: empty-body guard, 50ms yield, dataset mutual 
 });
 
 
-test('v5.3.0 forEachElement & nth compile cleanly and export .count() + .nth() to Playwright', () => {
+test('v5.3.1 forEachElement & nth compile cleanly and export .count() + .nth() to Playwright', () => {
   const yaml = `
 scenarios:
   rep_cards:
@@ -649,7 +649,7 @@ scenarios:
 });
 
 
-test('v5.3.0 nth critic fixes: probeElement/highlight forward nth & selfHealElement skips explicit nth', () => {
+test('v5.3.1 nth critic fixes: probeElement/highlight forward nth & selfHealElement skips explicit nth', () => {
   const bg = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
   assert.ok(bg.includes("probeElement', { locators, frame: frameFilter, nth:"), 'waitFor* must forward nth to probeElement');
   assert.ok(bg.includes("probeElement', { locators: locs, frame: resolvedCond?.frame || null, nth:"), 'whileVisible/ifVisible must forward nth to probeElement');
@@ -658,7 +658,7 @@ test('v5.3.0 nth critic fixes: probeElement/highlight forward nth & selfHealElem
 });
 
 
-test('v5.3.0 critic fixes: nested forEachElement Playwright export restores outer loop_index, respects maxItems & case-insensitive LAST', () => {
+test('v5.3.1 critic fixes: nested forEachElement Playwright export restores outer loop_index, respects maxItems & case-insensitive LAST', () => {
   const nestedYaml = `
 execution:
   - scenario: nested-pw
@@ -695,7 +695,7 @@ scenarios:
 });
 
 
-test('v5.3.0 generalizeLocator converts row-specific Name/CSS/XPath into multi-row patterns', () => {
+test('v5.3.1 generalizeLocator converts row-specific Name/CSS/XPath into multi-row patterns', () => {
   const g1 = Core.generalizeLocator({ Name: 'EO19oA6vGx.implementation' });
   assert.strictEqual(g1.changed, true);
   assert.strictEqual(g1.CSS, '[name$=".implementation"]');
@@ -713,7 +713,7 @@ test('v5.3.0 generalizeLocator converts row-specific Name/CSS/XPath into multi-r
   assert.strictEqual(g4.XPath, '//table/tbody/tr/td[5]/button');
 });
 
-test('v5.3.0 per-step execution controls & Visual Flow Studio UI are wired & MV3 CSP-safe', () => {
+test('v5.3.1 per-step execution controls & Visual Flow Studio UI are wired & MV3 CSP-safe', () => {
   const ctrlYaml = `
 execution:
   - scenario: ctrl
@@ -749,7 +749,7 @@ scenarios:
 });
 
 
-test('v5.3.0 critic fixes: disabled step exports as comment in Playwright, pauseFor reads object duration, no per-keystroke Flow rebuild', () => {
+test('v5.3.1 critic fixes: disabled step exports as comment in Playwright, pauseFor reads object duration, no per-keystroke Flow rebuild', () => {
   const y = `
 execution:
   - scenario: dis
@@ -783,7 +783,7 @@ scenarios:
 });
 
 
-test('v5.3.0 critic fixes: no undefined saveYaml() in panel.js, Flow tab opens after record/import & implicitUrlOffset aligns live status', () => {
+test('v5.3.1 critic fixes: no undefined saveYaml() in panel.js, Flow tab opens after record/import & implicitUrlOffset aligns live status', () => {
   const pj = fs.readFileSync(path.join(__dirname, '..', 'panel.js'), 'utf8');
   assert.ok(!/\bsaveYaml\s*\(/.test(pj), 'panel.js must NOT call undefined saveYaml()');
   assert.ok(pj.includes('syncingFromFlow = false;') && pj.includes('finally {'), 'syncingFromFlow must reset in finally block');
@@ -795,7 +795,7 @@ test('v5.3.0 critic fixes: no undefined saveYaml() in panel.js, Flow tab opens a
 });
 
 
-test('v5.3.0 polish: loop & branch blocks preserve delayBefore/delayAfter & Step mode highlights Flow cards', () => {
+test('v5.3.1 polish: loop & branch blocks preserve delayBefore/delayAfter & Step mode highlights Flow cards', () => {
   const y = `
 execution:
   - scenario: loop-delay
@@ -819,7 +819,7 @@ scenarios:
 });
 
 
-test('v5.3.0 Beyond-Industry controls: breakpoints, scoped forEachElement, ifText/ifValue & skipIfFilled compile & export cleanly', () => {
+test('v5.3.1 Beyond-Industry controls: breakpoints, scoped forEachElement, ifText/ifValue & skipIfFilled compile & export cleanly', () => {
   const y = `
 execution:
   - scenario: v51
@@ -871,7 +871,7 @@ scenarios:
 });
 
 
-test('v5.3.0 Bespoke Vector Icon System: zero emojis across all UI & runtime files and icons.js loaded', () => {
+test('v5.3.1 Bespoke Vector Icon System: zero emojis across all UI & runtime files and icons.js loaded', () => {
   const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}]/u;
   for (const fn of ['panel.html', 'flow-builder.js', 'panel.js', 'background.js', 'icons.js']) {
     const content = fs.readFileSync(path.join(__dirname, '..', fn), 'utf8');
@@ -882,7 +882,7 @@ test('v5.3.0 Bespoke Vector Icon System: zero emojis across all UI & runtime fil
 });
 
 
-test('v5.3.0 critic fixes: inline Save Flow bar (no window.prompt), scoped waitFor*, allFrames Element Picker & resumeCard hide on done', () => {
+test('v5.3.1 critic fixes: inline Save Flow bar (no window.prompt), scoped waitFor*, allFrames Element Picker & resumeCard hide on done', () => {
   const pj = fs.readFileSync(path.join(__dirname, '..', 'panel.js'), 'utf8');
   const html = fs.readFileSync(path.join(__dirname, '..', 'panel.html'), 'utf8');
   const bg = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
@@ -893,7 +893,7 @@ test('v5.3.0 critic fixes: inline Save Flow bar (no window.prompt), scoped waitF
 });
 
 
-test('v5.3.0 Dual-Mode Studio (User | Dev): mode switcher, Automa workflow cards & speed presets wired cleanly', () => {
+test('v5.3.1 Dual-Mode Studio (User | Dev): mode switcher, Automa workflow cards & speed presets wired cleanly', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'panel.html'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '..', 'panel.css'), 'utf8');
   const pj = fs.readFileSync(path.join(__dirname, '..', 'panel.js'), 'utf8');
@@ -904,7 +904,7 @@ test('v5.3.0 Dual-Mode Studio (User | Dev): mode switcher, Automa workflow cards
 });
 
 
-test('v5.3.0 Interactive Loop Studio: delayBetween compiles on all loops, COUNT_ELEMENTS & LOOP_PROGRESS wired cleanly', () => {
+test('v5.3.1 Interactive Loop Studio: delayBetween compiles on all loops, COUNT_ELEMENTS & LOOP_PROGRESS wired cleanly', () => {
   const y = `
 execution:
   - scenario: loop-ux
@@ -940,6 +940,31 @@ scenarios:
   assert.ok(bg.includes("msg.type === 'COUNT_ELEMENTS'") && bg.includes("type: 'LOOP_PROGRESS'"), 'background.js must handle COUNT_ELEMENTS & emit LOOP_PROGRESS');
   assert.ok(fb.includes('setLoopProgress') && fb.includes('Count on Page') && fb.includes('loop-tags-wrap'), 'flow-builder.js must provide interactive loop controls');
   assert.ok(pj.includes("msg.type === 'LOOP_PROGRESS'") && pj.includes('onCountElements'), 'panel.js must connect LOOP_PROGRESS & COUNT_ELEMENTS');
+});
+
+
+test('v5.3.1 critic fixes: User mode ignores hidden runRepeatInput, nested loops guard LOOP_PROGRESS & Playwright exports delayBetween', () => {
+  const y = `
+execution:
+  - scenario: pw-gap
+scenarios:
+  pw-gap:
+    requests:
+      - actions:
+          - repeat:
+              times: 3
+              delayBetween: 350ms
+              actions:
+                - click: { locators: [{ CSS: ".btn" }] }
+`;
+  const pw = Core.exportToPlaywright(Core.parseYamlDocument(y, jsyaml));
+  assert.strictEqual(pw.ok, true, pw.error);
+  assert.ok(pw.code.includes('await page.waitForTimeout(350);'), 'Playwright loop export must include delayBetween');
+
+  const pj = fs.readFileSync(path.join(__dirname, '..', 'panel.js'), 'utf8');
+  const bg = fs.readFileSync(path.join(__dirname, '..', 'background.js'), 'utf8');
+  assert.ok(pj.includes("currentUiMode === 'user' ? 1 :"), 'User mode must ignore hidden runRepeatInput');
+  assert.ok(bg.includes("if (isTopLoop) broadcast({ type: 'LOOP_PROGRESS'"), 'Nested loops must not overwrite outer LOOP_PROGRESS');
 });
 
 console.log(`\nResult: ${passed} passed, ${failed} failed.`);

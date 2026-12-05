@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.3.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.3.1 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -117,13 +117,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.3.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.3.1' });
   });
   return true;
 });
 
 
-// --- v5.3.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.3.1: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -809,13 +809,16 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const body = Array.isArray(param?.actions) ? param.actions : [];
     if (isInf && body.length === 0) throw new Error('Infinite repeat requires at least 1 action.');
     const prevLoopIdx = sessionVars.loop_index;
+    const prevLoopDepth = sessionVars.__loopDepth;
+    const isTopLoop = !prevLoopDepth;
+    sessionVars.__loopDepth = (Number(prevLoopDepth) || 0) + 1;
     sendLog(`${prefix} ×${isInf ? '∞' : times} (${body.length} step(s)/iter)`, 'info');
     try {
       const delayBetween = parseDurationMs(param?.delayBetween, 0);
       for (let iter = 1; iter <= times; iter++) {
         if (isAborted) throw new Error('Aborted');
         sessionVars.loop_index = String(iter);
-        broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'repeat', current: iter, total: isInf ? 0 : times });
+        if (isTopLoop) broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'repeat', current: iter, total: isInf ? 0 : times });
         sendLog(`  ↳ repeat iteration ${iter}/${isInf ? '∞' : times}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
@@ -834,6 +837,8 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     } finally {
       if (prevLoopIdx === undefined) delete sessionVars.loop_index;
       else sessionVars.loop_index = prevLoopIdx;
+      if (prevLoopDepth === undefined) delete sessionVars.__loopDepth;
+      else sessionVars.__loopDepth = prevLoopDepth;
     }
     return { detail: `repeated ${isInf ? '∞' : times + 'x'}` };
   }
@@ -851,6 +856,9 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const locs = normalizeParamLocators(resolvedCond);
     if (locs.length === 0) throw new Error('whileVisible requires locators or ref.');
     const prevLoopIdx = sessionVars.loop_index;
+    const prevLoopDepth = sessionVars.__loopDepth;
+    const isTopLoop = !prevLoopDepth;
+    sessionVars.__loopDepth = (Number(prevLoopDepth) || 0) + 1;
     let ran = 0;
     try {
       for (let iter = 1; iter <= maxIt; iter++) {
@@ -859,7 +867,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
         if (!check.found || !check.visible) break;
         ran++;
         sessionVars.loop_index = String(iter);
-        broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'whileVisible', current: iter, total: isInf ? 0 : maxIt });
+        if (isTopLoop) broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'whileVisible', current: iter, total: isInf ? 0 : maxIt });
         sendLog(`  ↳ whileVisible iteration ${iter}/${isInf ? '∞' : maxIt}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
@@ -878,6 +886,8 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     } finally {
       if (prevLoopIdx === undefined) delete sessionVars.loop_index;
       else sessionVars.loop_index = prevLoopIdx;
+      if (prevLoopDepth === undefined) delete sessionVars.__loopDepth;
+      else sessionVars.__loopDepth = prevLoopDepth;
     }
     sendLog(`${prefix} ✓ finished after ${ran} iteration(s)`, 'success');
     return { detail: `${ran} iter(s)` };
@@ -899,6 +909,9 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const prevLoopIdx = sessionVars.loop_index;
     const prevLoopCnt = sessionVars.loop_count;
     const prevScope = sessionVars.__scope;
+    const prevLoopDepth = sessionVars.__loopDepth;
+    const isTopLoop = !prevLoopDepth;
+    sessionVars.__loopDepth = (Number(prevLoopDepth) || 0) + 1;
     const isScoped = Boolean(param?.scope);
     sessionVars.loop_count = String(limit);
     sendLog(`${prefix}: found ${foundCount} matching element(s)${isScoped ? ' [SCOPED]' : ''}, iterating 1..${limit}`, 'info');
@@ -907,7 +920,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
         if (isAborted) throw new Error('Aborted');
         sessionVars.loop_index = String(iter);
         if (isScoped) sessionVars.__scope = { locators: locs, nth: iter };
-        broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'forEachElement', current: iter, total: limit, scoped: isScoped });
+        if (isTopLoop) broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'forEachElement', current: iter, total: limit, scoped: isScoped });
         sendLog(`  ↳ element ${iter}/${limit}${isScoped ? ' (scoped)' : ''}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
@@ -926,6 +939,8 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     } finally {
       if (prevLoopIdx === undefined) delete sessionVars.loop_index;
       else sessionVars.loop_index = prevLoopIdx;
+      if (prevLoopDepth === undefined) delete sessionVars.__loopDepth;
+      else sessionVars.__loopDepth = prevLoopDepth;
       if (prevLoopCnt === undefined) delete sessionVars.loop_count;
       else sessionVars.loop_count = prevLoopCnt;
       if (prevScope === undefined) delete sessionVars.__scope;
@@ -941,13 +956,16 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const body = Array.isArray(param?.actions) ? param.actions : [];
     const prevLoopIdx = sessionVars.loop_index;
     const prevAsVal = sessionVars[asVar];
+    const prevLoopDepth = sessionVars.__loopDepth;
+    const isTopLoop = !prevLoopDepth;
+    sessionVars.__loopDepth = (Number(prevLoopDepth) || 0) + 1;
     sendLog(`${prefix} (${items.length} items as \${${asVar}})`, 'info');
     try {
       for (let idx = 0; idx < items.length; idx++) {
         if (isAborted) throw new Error('Aborted');
         sessionVars.loop_index = String(idx + 1);
         sessionVars[asVar] = String(items[idx] ?? '');
-        broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'forEach', current: idx + 1, total: items.length });
+        if (isTopLoop) broadcast({ type: 'LOOP_PROGRESS', stepIndex: index, loopType: 'forEach', current: idx + 1, total: items.length });
         sendLog(`  ↳ forEach ${idx + 1}/${items.length}: ${asVar}="${sessionVars[asVar].slice(0, 40)}"`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
@@ -966,6 +984,8 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     } finally {
       if (prevLoopIdx === undefined) delete sessionVars.loop_index;
       else sessionVars.loop_index = prevLoopIdx;
+      if (prevLoopDepth === undefined) delete sessionVars.__loopDepth;
+      else sessionVars.__loopDepth = prevLoopDepth;
       if (prevAsVal === undefined) delete sessionVars[asVar];
       else sessionVars[asVar] = prevAsVal;
     }
@@ -1614,7 +1634,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v5.3.0: Self-Healing Semantic Locator Fallback ---
+  // --- v5.3.1: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -2188,7 +2208,7 @@ function injectSmartRecorder() {
 }
 
 
-// --- v5.3.0: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
+// --- v5.3.1: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
 function injectElementPicker() {
   if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') {
     window.__REPLAY_PICKER_CLEANUP__();

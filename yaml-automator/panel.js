@@ -444,7 +444,7 @@
       runtimeVars,
       externalRefs,
       dataset: datasetRows,
-      repeatCount: (() => { const v = parseInt(runRepeatInput?.value, 10); return v === 0 ? 1 : Math.max(1, Math.min(1000, v || 1)); })()
+      repeatCount: currentUiMode === 'user' ? 1 : (() => { const v = parseInt(runRepeatInput?.value, 10); return v === 0 ? 1 : Math.max(1, Math.min(1000, v || 1)); })()
     });
     if (!expanded.ok) {
       showToast(expanded.error, 'err');
@@ -884,7 +884,7 @@
       runs: compiled.runs,
       tabId: activeTabId,
       continueOnRowError: Boolean(chkContinueRowErr?.checked),
-      infiniteLoop: datasetRows.length === 0 && parseInt(runRepeatInput?.value, 10) === 0,
+      infiniteLoop: currentUiMode === 'dev' && datasetRows.length === 0 && parseInt(runRepeatInput?.value, 10) === 0,
       controls: getRunControls()
     });
   });
