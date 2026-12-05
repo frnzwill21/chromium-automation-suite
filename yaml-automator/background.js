@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.4.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.5.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -117,13 +117,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.4.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.5.0' });
   });
   return true;
 });
 
 
-// --- v5.4.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.5.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -1634,7 +1634,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v5.4.0: Self-Healing Semantic Locator Fallback ---
+  // --- v5.5.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -2208,7 +2208,7 @@ function injectSmartRecorder() {
 }
 
 
-// --- v5.4.0: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
+// --- v5.5.0: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
 function injectElementPicker() {
   if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') {
     window.__REPLAY_PICKER_CLEANUP__();

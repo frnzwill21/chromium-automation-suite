@@ -63,6 +63,87 @@
   const btnSpeedNormal = $('btnSpeedNormal');
   const btnSpeedCareful = $('btnSpeedCareful');
   const userWorkflowGrid = $('userWorkflowGrid');
+  const btnToggleA11y = $('btnToggleA11y');
+  const a11yDrawer = $('a11yDrawer');
+  const btnResetA11y = $('btnResetA11y');
+  const btnScaleCompact = $('btnScaleCompact');
+  const btnScaleNormal = $('btnScaleNormal');
+  const btnScaleLarge = $('btnScaleLarge');
+  const chkHighContrast = $('chkHighContrast');
+  const chkReducedMotion = $('chkReducedMotion');
+  const chkAlwaysCardActs = $('chkAlwaysCardActs');
+  const btnChromeShortcuts = $('btnChromeShortcuts');
+  const shortcutsList = $('shortcutsList');
+
+  const DEFAULT_A11Y = { fontScale: 'normal', highContrast: false, reducedMotion: false, alwaysShowActions: false };
+  const DEFAULT_SHORTCUTS = {
+    run: 'Ctrl+Enter',
+    stop: 'Alt+X',
+    pause: 'Alt+P',
+    step: 'Alt+S',
+    toggleMode: 'Alt+M',
+    saveYaml: 'Ctrl+S'
+  };
+  const SHORTCUT_LABELS = {
+    run: 'Run Workflow',
+    stop: 'Stop Execution',
+    pause: 'Pause / Resume',
+    step: 'Execute Next Step',
+    toggleMode: 'Switch User / Dev Mode',
+    saveYaml: 'Save YAML File'
+  };
+  let a11yCfg = { ...DEFAULT_A11Y };
+  let shortcutCfg = { ...DEFAULT_SHORTCUTS };
+  let capturingShortcutKey = null;
+
+  function formatKeyCombo(e) {
+    const parts = [];
+    if (e.ctrlKey || e.metaKey) parts.push('Ctrl');
+    if (e.altKey) parts.push('Alt');
+    if (e.shiftKey) parts.push('Shift');
+    const rawKey = e.key || '';
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(rawKey)) return null;
+    const keyName = rawKey === ' ' ? 'Space' : (rawKey.length === 1 ? rawKey.toUpperCase() : rawKey);
+    parts.push(keyName);
+    return parts.join('+');
+  }
+
+  function applyA11yUI(cfg, persist = true) {
+    a11yCfg = { ...DEFAULT_A11Y, ...(cfg || {}) };
+    document.body.dataset.scale = a11yCfg.fontScale || 'normal';
+    document.body.dataset.contrast = a11yCfg.highContrast ? 'high' : 'normal';
+    document.body.dataset.motion = a11yCfg.reducedMotion ? 'reduced' : 'normal';
+    document.body.dataset.cardActs = a11yCfg.alwaysShowActions ? 'always' : 'hover';
+    btnScaleCompact?.classList.toggle('active', a11yCfg.fontScale === 'compact');
+    btnScaleNormal?.classList.toggle('active', a11yCfg.fontScale === 'normal');
+    btnScaleLarge?.classList.toggle('active', a11yCfg.fontScale === 'large');
+    if (chkHighContrast) chkHighContrast.checked = Boolean(a11yCfg.highContrast);
+    if (chkReducedMotion) chkReducedMotion.checked = Boolean(a11yCfg.reducedMotion);
+    if (chkAlwaysCardActs) chkAlwaysCardActs.checked = Boolean(a11yCfg.alwaysShowActions);
+    if (persist) chrome.storage?.local?.set?.({ [STORAGE_KEYS.A11Y]: a11yCfg });
+  }
+
+  function renderShortcutsList() {
+    if (!shortcutsList) return;
+    shortcutsList.innerHTML = '';
+    Object.keys(SHORTCUT_LABELS).forEach((actionKey) => {
+      const row = document.createElement('div');
+      row.className = 'shortcut-row';
+      const lbl = document.createElement('span');
+      lbl.textContent = SHORTCUT_LABELS[actionKey];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `shortcut-kbd${capturingShortcutKey === actionKey ? ' recording' : ''}`;
+      btn.textContent = capturingShortcutKey === actionKey ? 'Press keys…' : (shortcutCfg[actionKey] || DEFAULT_SHORTCUTS[actionKey]);
+      btn.title = 'Click and press desired key combination (Esc to cancel)';
+      btn.addEventListener('click', () => {
+        capturingShortcutKey = capturingShortcutKey === actionKey ? null : actionKey;
+        renderShortcutsList();
+      });
+      row.append(lbl, btn);
+      shortcutsList.appendChild(row);
+    });
+  }
 
   let currentUiMode = 'user';
 
@@ -290,7 +371,9 @@
     HANDOFF: 'replay_pending_handoff',
     CONTROLS: 'replay_run_controls',
     LIBRARY: 'replay_saved_flows',
-    MODE: 'replay_ui_mode'
+    MODE: 'replay_ui_mode',
+    A11Y: 'replay_a11y_cfg',
+    SHORTCUTS: 'replay_shortcuts_cfg'
   };
 
   // --- Utilities ---
@@ -677,14 +760,45 @@
     insertStepSelect.value = '';
   });
 
-  // In-panel keyboard shortcuts: Ctrl+Enter (Run), Ctrl+S (Save YAML)
+  // Customizable In-Panel Keyboard Shortcuts & Live Rebind Capture
   document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !btnRun.disabled) {
+    if (capturingShortcutKey) {
       e.preventDefault();
-      btnRun.click();
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      btnSaveYaml.click();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        capturingShortcutKey = null;
+        renderShortcutsList();
+        return;
+      }
+      const combo = formatKeyCombo(e);
+      if (!combo) return;
+      shortcutCfg[capturingShortcutKey] = combo;
+      capturingShortcutKey = null;
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.SHORTCUTS]: shortcutCfg });
+      renderShortcutsList();
+      showToast(`Shortcut updated: ${combo}`);
+      return;
+    }
+
+    const combo = formatKeyCombo(e);
+    if (!combo) return;
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    const hasMod = e.ctrlKey || e.metaKey || e.altKey;
+    if ((tag === 'input' || tag === 'textarea' || tag === 'select') && !hasMod) return;
+
+    if (combo === shortcutCfg.run && !btnRun.disabled) {
+      e.preventDefault(); btnRun.click();
+    } else if (combo === shortcutCfg.stop && !btnStop.disabled) {
+      e.preventDefault(); btnStop.click();
+    } else if (combo === shortcutCfg.pause) {
+      if (resumeCard?.classList.contains('visible')) { e.preventDefault(); btnResume?.click(); }
+      else if (btnPause && !btnPause.disabled) { e.preventDefault(); btnPause.click(); }
+    } else if (combo === shortcutCfg.step && btnStep && !btnStep.disabled) {
+      e.preventDefault(); btnStep.click();
+    } else if (combo === shortcutCfg.toggleMode) {
+      e.preventDefault(); applyUiMode(currentUiMode === 'user' ? 'dev' : 'user');
+    } else if (combo === shortcutCfg.saveYaml) {
+      e.preventDefault(); btnSaveYaml?.click();
     }
   });
 
@@ -1369,7 +1483,38 @@
       showToast(`Deleted "${name}" from library.`);
     });
 
+    applyA11yUI(stored[STORAGE_KEYS.A11Y], false);
+    shortcutCfg = { ...DEFAULT_SHORTCUTS, ...(stored[STORAGE_KEYS.SHORTCUTS] || {}) };
+    renderShortcutsList();
+
+    btnToggleA11y?.addEventListener('click', () => {
+      controlsDrawer?.classList.add('hidden');
+      btnToggleControls?.setAttribute('aria-expanded', 'false');
+      const open = a11yDrawer.classList.toggle('hidden') === false;
+      btnToggleA11y.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (!open) { capturingShortcutKey = null; renderShortcutsList(); }
+    });
+    btnScaleCompact?.addEventListener('click', () => applyA11yUI({ ...a11yCfg, fontScale: 'compact' }));
+    btnScaleNormal?.addEventListener('click', () => applyA11yUI({ ...a11yCfg, fontScale: 'normal' }));
+    btnScaleLarge?.addEventListener('click', () => applyA11yUI({ ...a11yCfg, fontScale: 'large' }));
+    chkHighContrast?.addEventListener('change', () => applyA11yUI({ ...a11yCfg, highContrast: chkHighContrast.checked }));
+    chkReducedMotion?.addEventListener('change', () => applyA11yUI({ ...a11yCfg, reducedMotion: chkReducedMotion.checked }));
+    chkAlwaysCardActs?.addEventListener('change', () => applyA11yUI({ ...a11yCfg, alwaysShowActions: chkAlwaysCardActs.checked }));
+    btnChromeShortcuts?.addEventListener('click', () => {
+      chrome.tabs?.create?.({ url: 'chrome://extensions/shortcuts' });
+    });
+    btnResetA11y?.addEventListener('click', () => {
+      applyA11yUI(DEFAULT_A11Y, true);
+      shortcutCfg = { ...DEFAULT_SHORTCUTS };
+      capturingShortcutKey = null;
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.SHORTCUTS]: shortcutCfg });
+      renderShortcutsList();
+      showToast('Accessibility & shortcuts reset to defaults.');
+    });
+
     btnToggleControls?.addEventListener('click', () => {
+      a11yDrawer?.classList.add('hidden');
+      btnToggleA11y?.setAttribute('aria-expanded', 'false');
       const open = controlsDrawer.classList.toggle('hidden') === false;
       btnToggleControls.setAttribute('aria-expanded', open ? 'true' : 'false');
     });

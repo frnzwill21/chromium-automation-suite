@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.4.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * Re:Play v5.5.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
  * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
  * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
  * controls, and 1-click Smart Generalize to forEachElement.
@@ -348,10 +348,20 @@
         }, 'danger'));
 
         head.append(left, acts);
-        head.addEventListener('click', () => {
+        head.tabIndex = 0;
+        head.setAttribute('role', 'button');
+        head.setAttribute('aria-expanded', String(isExpanded));
+        const toggleCard = () => {
           if (expandedKeys.has(pathKey)) expandedKeys.delete(pathKey);
           else expandedKeys.add(pathKey);
           rerender();
+        };
+        head.addEventListener('click', toggleCard);
+        head.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleCard();
+          }
         });
         card.appendChild(head);
 

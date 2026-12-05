@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.4.0 — Bespoke Vector Icon System (Zero Emoji, 24x24 Geometric Grid)
+ * Re:Play v5.5.0 — Bespoke Vector Icon System (Zero Emoji, 24x24 Geometric Grid)
  * Pure SVG DOM creation via createElementNS (100% MV3 CSP-safe, zero innerHTML,
  * crisp 1.8px rounded strokes inheriting currentColor across Dark & Light themes).
  */
@@ -62,7 +62,9 @@
     gitBranch:   [['line', { x1: '6', y1: '3', x2: '6', y2: '15' }], ['circle', { cx: '18', cy: '6', r: '3' }], ['circle', { cx: '6', cy: '18', r: '3' }], ['path', { d: 'M18 9a9 9 0 0 1-9 9' }]],
     variable:    [['path', { d: 'M8 4H6a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2h2' }], ['path', { d: 'M16 4h2a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2h-2' }]],
     checkCircle: [['path', { d: 'M22 11.08V12a10 10 0 1 1-5.93-9.14' }], ['polyline', { points: '22 4 12 14.01 9 11.01' }]],
-    sparkles:    [['path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z' }]]
+    sparkles:    [['path', { d: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z' }]],
+    a11y:        [['circle', { cx: '12', cy: '5', r: '2' }], ['path', { d: 'M5 9h14M12 9v5l-3 6M12 14l3 6' }]],
+    keyboard:    [['rect', { x: '2', y: '5', width: '20', height: '14', rx: '2' }], ['path', { d: 'M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h.01M12 13h.01M16 13h.01M7 16h10' }]]
   };
 
   function createIcon(name, size = 13, className = 'rp-svg-icon') {

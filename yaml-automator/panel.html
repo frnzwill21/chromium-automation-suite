@@ -14,7 +14,7 @@
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v5.4.0</span>
+          <span class="version-pill">v5.5.0</span>
         </div>
       </div>
       <div class="header-actions">
@@ -28,6 +28,9 @@
           <svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
         </button>
         <button id="btnCopyId" class="icon-btn dev-only" title="Copy Re:Play Extension ID (for Re:Collector direct pairing)" aria-label="Copy Extension ID" style="width:auto;padding:0 6px;font-family:var(--font-mono);font-size:10px;font-weight:600;">ID</button>
+        <button id="btnToggleA11y" class="icon-btn" title="Accessibility &amp; Keyboard Shortcuts" aria-label="Accessibility and Keyboard Shortcuts" aria-expanded="false">
+          <svg class="rp-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M5 9h14M12 9v5l-3 6M12 14l3 6"/></svg>
+        </button>
         <button id="btnTheme" class="icon-btn" title="Toggle Dark / Light Theme" aria-label="Toggle Theme">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="4"></circle>
@@ -46,6 +49,32 @@
       <span id="datasetPill" class="dataset-pill hidden" title="Loaded Batch CSV/JSON dataset rows">0 rows</span>
       <span id="refsBadge" class="refs-badge hidden" title="Loaded ARIA Snapshot refs from Re:Collector">0 refs</span>
     </div>
+
+    <!-- Collapsible Accessibility & Custom Shortcuts Drawer (User & Dev Mode) -->
+    <section id="a11yDrawer" class="controls-drawer a11y-drawer hidden" aria-label="Accessibility and Keyboard Shortcuts">
+      <div class="controls-drawer-head">
+        <span>Accessibility &amp; Shortcuts</span>
+        <button id="btnResetA11y" class="flow-mini-btn" type="button" style="width:auto;padding:0 6px;" title="Reset accessibility &amp; shortcuts to defaults">Reset</button>
+      </div>
+      <div class="a11y-row">
+        <span class="a11y-label">Text Size</span>
+        <div class="a11y-seg" role="group" aria-label="Text Scale">
+          <button id="btnScaleCompact" class="speed-pill" type="button">Compact</button>
+          <button id="btnScaleNormal" class="speed-pill active" type="button">Normal</button>
+          <button id="btnScaleLarge" class="speed-pill" type="button">Large</button>
+        </div>
+      </div>
+      <div class="a11y-toggles">
+        <label class="insp-check"><input id="chkHighContrast" type="checkbox" /><span>High Contrast</span></label>
+        <label class="insp-check"><input id="chkReducedMotion" type="checkbox" /><span>Reduce Motion</span></label>
+        <label class="insp-check"><input id="chkAlwaysCardActs" type="checkbox" /><span>Always Show Card Actions</span></label>
+      </div>
+      <div class="a11y-subhead">
+        <span>Keyboard Shortcuts (click keycap to rebind)</span>
+        <button id="btnChromeShortcuts" class="btn btn-sm" type="button" title="Open Chrome global extension shortcuts">Chrome Keys</button>
+      </div>
+      <div id="shortcutsList" class="shortcuts-list"></div>
+    </section>
 
     <!-- Collapsible Execution Controls Studio Drawer -->
     <section id="controlsDrawer" class="controls-drawer hidden dev-only" aria-label="Execution Controls">
@@ -254,7 +283,7 @@
         <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
       </div>
       <div id="logBox" class="log-box">
-        <div class="log-line info">Re:Play v5.4.0 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
+        <div class="log-line info">Re:Play v5.5.0 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
       </div>
     </section>
 
