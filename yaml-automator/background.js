@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.1.0 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.1.1 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -117,13 +117,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.1.0' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.1.1' });
   });
   return true;
 });
 
 
-// --- v5.1.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.1.1: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -699,7 +699,7 @@ async function runStepWithRetry(step, tabId, index, total, rowNum, sessionVars, 
     const reason = step?.breakpoint ? `Breakpoint hit before Step ${index + 1} (${step.type})` : `Paused before Step ${index + 1} (${step.type})`;
     pauseRequested = false;
     isPausedForUser = true;
-    sendLog(`⏸ ${reason} — click ▶ Resume to continue.`, 'warn');
+    sendLog(`[PAUSED] ${reason} — click Resume to continue.`, 'warn');
     broadcast({ type: 'PAUSED_FOR_USER', message: reason, stepIndex: index });
     const resumed = await new Promise((resolve) => { resumeResolver = resolve; });
     isPausedForUser = false;
@@ -1582,7 +1582,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v5.1.0: Self-Healing Semantic Locator Fallback ---
+  // --- v5.1.1: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -2122,7 +2122,7 @@ function injectSmartRecorder() {
   if (window === window.top) {
     const badge = document.createElement('div');
     badge.id = '__replay-rec-badge';
-    badge.textContent = '● Re:Play Recording';
+    badge.textContent = 'REC · Re:Play Recording';
     Object.assign(badge.style, {
       position: 'fixed',
       top: '10px',
@@ -2156,7 +2156,7 @@ function injectSmartRecorder() {
 }
 
 
-// --- v5.1.0: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
+// --- v5.1.1: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
 function injectElementPicker() {
   if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') {
     window.__REPLAY_PICKER_CLEANUP__();
@@ -2238,7 +2238,7 @@ function injectElementPicker() {
     overlay.style.height = `${r.height}px`;
     const locs = buildLocators(el);
     const first = locs[0] ? `${Object.keys(locs[0])[0]}: ${Object.values(locs[0])[0]}` : el.tagName.toLowerCase();
-    tip.textContent = `🎯 ${first} (Esc to cancel)`;
+    tip.textContent = `[PICK] ${first} (Esc to cancel)`;
     tip.style.display = 'block';
     tip.style.left = `${Math.max(6, Math.min(window.innerWidth - 350, r.left))}px`;
     tip.style.top = `${Math.max(6, r.top > 28 ? r.top - 26 : r.bottom + 6)}px`;

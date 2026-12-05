@@ -10,7 +10,7 @@ A monorepo suite of two tightly integrated **Manifest V3 Chromium extensions** s
 | Extension | Directory | Current Version | Release Tag |
 | :--- | :--- | :--- | :--- |
 | **Re:Collector** | [`html-extractor/`](html-extractor/) | `v3.3.1` | `recollector-v3.3.1` |
-| **Re:Play** | [`yaml-automator/`](yaml-automator/) | `v5.1.0` | `replay-v5.1.0` |
+| **Re:Play** | [`yaml-automator/`](yaml-automator/) | `v5.1.1` | `replay-v5.1.1` |
 
 ---
 
@@ -23,7 +23,7 @@ Zero-leak offline web archiver, multi-page site crawler, and AI/automation extra
 - **Interactive State & Popup Harvester**: Auto-scroll lazy hydrator + safe trigger probing with offline UI shim replay.
 - **AI & Automation Formats**: Full DOM HTML, Sanitized Clean HTML (**DOMPurify**), Article Markdown (**Defuddle** + **Readability** + **Turndown**), ARIA Snapshot YAML, Page Metadata JSON, and Interactive Element Picker (**@medv/finder** + XPath + Re:Play YAML handoff).
 
-### 2. Re:Play (`yaml-automator/` — v5.1.0)
+### 2. Re:Play (`yaml-automator/` — v5.1.1)
 Side Panel browser automation studio powered by **[js-yaml](https://github.com/nodeca/js-yaml)** and **RePlayCore**:
 - **Re:Play Studio UI**: Synchronized line-number YAML editor, **Re:Collector** clipboard & external handoff bridge, Data & Vars tabs, and Midnight Slate / Daylight Paper themes.
 - **Hardened Automation Engine**: Unified Shadow DOM piercing, Name/ARIA/CSS/XPath/Text locators, Radix/React-compatible events, cross-frame `<iframe>` execution, and password-masking interactive recorder.
@@ -37,7 +37,7 @@ Side Panel browser automation studio powered by **[js-yaml](https://github.com/n
 ```text
 chromium-automation-suite/
 ├── html-extractor/      # Re:Collector extension (v3.3.1)
-├── yaml-automator/      # Re:Play extension (v5.1.0)
+├── yaml-automator/      # Re:Play extension (v5.1.1)
 ├── examples/            # Sample Taurus/Re:Play YAML workflows
 ├── scripts/             # Helper & vendor scripts
 └── README.md
@@ -85,7 +85,7 @@ See [`examples/sample-workflow.yaml`](examples/sample-workflow.yaml) for a ready
 | [@medv/finder](https://github.com/antonmedv/finder) | Shortest unique CSS selector generator | MIT |
 | [js-yaml](https://github.com/nodeca/js-yaml) | YAML 1.2 parser & serializer | MIT |
 
-## What's New in Re:Collector v3.3.1 & Re:Play v5.1.0
+## What's New in Re:Collector v3.3.1 & Re:Play v5.1.1
 - **1-Click Direct Handoff (`Re:Collector → Re:Play`):** Send captured interactive flows directly from Re:Collector to Re:Play via Extension ID pairing (plus smart clipboard fallback).
 - **Full-Interaction Smart Recorder:** Auto-inserts `waitForVisible` + `retry: 1` for expandable/popup clicks (`[aria-expanded]`, `[aria-haspopup]`, `[data-state]`), plus **Smart Hover**, **Debounced Scroll**, **Drag-and-Drop**, and **`pauseForUser`** checkpoints for file uploads/CAPTCHA/2FA.
 - **Red-Team Hardened Security:** Visibility & destructive-action guards on Self-Healing locators, prototype-key denylist on CSV/JSON datasets, CSV formula-injection neutralization, 10s `AbortController` timeout on Webhooks, and Playwright `.spec.ts` export with dynamic `${var}` templates.

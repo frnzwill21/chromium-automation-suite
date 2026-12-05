@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.1.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * Re:Play v5.1.1 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
  * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
  * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
  * controls, and 1-click Smart Generalize to forEachElement.
@@ -8,39 +8,39 @@
   'use strict';
 
   const ACTION_META = {
-    go:                 { label: 'Navigate',       cat: 'nav',    icon: '↗', hasLoc: false, valKey: 'scalar', valLabel: 'URL', placeholder: 'https://example.com' },
-    reload:             { label: 'Reload Page',    cat: 'nav',    icon: '↻', hasLoc: false },
-    goBack:             { label: 'Go Back',        cat: 'nav',    icon: '←', hasLoc: false },
-    click:              { label: 'Click',          cat: 'act',    icon: '◎', hasLoc: true,  hasMode: true },
-    type:               { label: 'Type Text',      cat: 'act',    icon: '⌨', hasLoc: true,  valKey: 'text',   valLabel: 'Text to type', placeholder: 'Hello or ${VAR}', hasTyping: true },
-    clear:              { label: 'Clear Field',    cat: 'act',    icon: '⌫', hasLoc: true },
-    select:             { label: 'Select Option',  cat: 'act',    icon: '▾', hasLoc: true,  valKey: 'value',  valLabel: 'Option value or label', placeholder: '5' },
-    check:              { label: 'Check Box',      cat: 'act',    icon: '☑', hasLoc: true },
-    uncheck:            { label: 'Uncheck Box',    cat: 'act',    icon: '☐', hasLoc: true },
-    hover:              { label: 'Hover',          cat: 'act',    icon: '⌖', hasLoc: true },
-    scrollTo:           { label: 'Scroll To',      cat: 'act',    icon: '↕', hasLoc: true },
-    dragAndDrop:        { label: 'Drag & Drop',    cat: 'act',    icon: '⇄', hasLoc: false },
-    pressKey:           { label: 'Press Key',      cat: 'act',    icon: '⏎', hasLoc: false, valKey: 'key',    valLabel: 'Key name', placeholder: 'Enter / Escape / Tab' },
-    pauseFor:           { label: 'Wait / Delay',   cat: 'wait',   icon: '⏱', hasLoc: false, valKey: 'scalar', valLabel: 'Duration', placeholder: '500ms or 2s' },
-    waitFor:            { label: 'Wait Exists',    cat: 'wait',   icon: '⌛', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
-    waitForVisible:     { label: 'Wait Visible',   cat: 'wait',   icon: '👁', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
-    waitForHidden:      { label: 'Wait Hidden',    cat: 'wait',   icon: '◌', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
-    waitForNetworkIdle: { label: 'Network Idle',   cat: 'wait',   icon: '⋯', hasLoc: false, valKey: 'quietMs', valLabel: 'Quiet ms', placeholder: '500ms' },
-    pauseForUser:       { label: 'Manual Pause',   cat: 'wait',   icon: '✋', hasLoc: false, valKey: 'scalar', valLabel: 'Prompt message', placeholder: 'Complete CAPTCHA / 2FA then click Resume' },
-    forEachElement:     { label: 'Loop Elements',  cat: 'loop',   icon: '⇶', hasLoc: true,  isLoop: true, valKey: 'maxItems', valLabel: 'Max items (0=all)', placeholder: '200' },
-    repeat:             { label: 'Repeat N×',      cat: 'loop',   icon: '⟳', hasLoc: false, isLoop: true, valKey: 'times',    valLabel: 'Times (0 or infinite = ∞)', placeholder: '3' },
-    whileVisible:       { label: 'While Visible',  cat: 'loop',   icon: '∞', hasLoc: true,  isLoop: true, valKey: 'maxIterations', valLabel: 'Max iterations (0=∞)', placeholder: '15' },
-    forEach:            { label: 'For Each List',  cat: 'loop',   icon: '☰', hasLoc: false, isLoop: true, valKey: 'as',       valLabel: 'Variable name', placeholder: 'item' },
-    ifVisible:          { label: 'If Visible',     cat: 'branch', icon: '◇', hasLoc: true,  isBranch: true },
-    ifExists:           { label: 'If Exists',      cat: 'branch', icon: '◇', hasLoc: true,  isBranch: true },
-    ifText:             { label: 'If Text Matches',cat: 'branch', icon: '◇', hasLoc: true,  isBranch: true, valKey: 'contains', valLabel: 'Contains text', placeholder: 'Approved' },
-    ifValue:            { label: 'If Value Matches',cat:'branch', icon: '◇', hasLoc: true,  isBranch: true, valKey: 'equals',   valLabel: 'Expected value (or leave empty w/ isEmpty)', placeholder: '5' },
-    extractText:        { label: 'Extract Text',   cat: 'data',   icon: '⤓', hasLoc: true,  valKey: 'saveAs', valLabel: 'Save as key', placeholder: 'title' },
-    storeVar:           { label: 'Store Variable', cat: 'data',   icon: '$', hasLoc: false, valKey: 'value',  valLabel: 'Value', placeholder: 'value' },
-    assertText:         { label: 'Assert Text',    cat: 'data',   icon: '✓', hasLoc: true,  valKey: 'text',   valLabel: 'Expected text', placeholder: 'Success' },
-    assertVisible:      { label: 'Assert Visible', cat: 'data',   icon: '✓', hasLoc: true },
-    assertUrl:          { label: 'Assert URL',     cat: 'data',   icon: '✓', hasLoc: false, valKey: 'scalar', valLabel: 'Expected URL substring', placeholder: '/dashboard' },
-    highlight:          { label: 'Highlight',      cat: 'act',    icon: '✦', hasLoc: true }
+    go:                 { label: 'Navigate',       cat: 'nav',    icon: 'nav', hasLoc: false, valKey: 'scalar', valLabel: 'URL', placeholder: 'https://example.com' },
+    reload:             { label: 'Reload Page',    cat: 'nav',    icon: 'reload', hasLoc: false },
+    goBack:             { label: 'Go Back',        cat: 'nav',    icon: 'back', hasLoc: false },
+    click:              { label: 'Click',          cat: 'act',    icon: 'click', hasLoc: true,  hasMode: true },
+    type:               { label: 'Type Text',      cat: 'act',    icon: 'type', hasLoc: true,  valKey: 'text',   valLabel: 'Text to type', placeholder: 'Hello or ${VAR}', hasTyping: true },
+    clear:              { label: 'Clear Field',    cat: 'act',    icon: 'clear', hasLoc: true },
+    select:             { label: 'Select Option',  cat: 'act',    icon: 'select', hasLoc: true,  valKey: 'value',  valLabel: 'Option value or label', placeholder: '5' },
+    check:              { label: 'Check Box',      cat: 'act',    icon: 'check', hasLoc: true },
+    uncheck:            { label: 'Uncheck Box',    cat: 'act',    icon: 'uncheck', hasLoc: true },
+    hover:              { label: 'Hover',          cat: 'act',    icon: 'crosshair', hasLoc: true },
+    scrollTo:           { label: 'Scroll To',      cat: 'act',    icon: 'scroll', hasLoc: true },
+    dragAndDrop:        { label: 'Drag & Drop',    cat: 'act',    icon: 'drag', hasLoc: false },
+    pressKey:           { label: 'Press Key',      cat: 'act',    icon: 'key', hasLoc: false, valKey: 'key',    valLabel: 'Key name', placeholder: 'Enter / Escape / Tab' },
+    pauseFor:           { label: 'Wait / Delay',   cat: 'wait',   icon: 'clock', hasLoc: false, valKey: 'scalar', valLabel: 'Duration', placeholder: '500ms or 2s' },
+    waitFor:            { label: 'Wait Exists',    cat: 'wait',   icon: 'hourglass', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
+    waitForVisible:     { label: 'Wait Visible',   cat: 'wait',   icon: 'eye', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
+    waitForHidden:      { label: 'Wait Hidden',    cat: 'wait',   icon: 'eyeOff', hasLoc: true,  valKey: 'timeout', valLabel: 'Timeout', placeholder: '10s' },
+    waitForNetworkIdle: { label: 'Network Idle',   cat: 'wait',   icon: 'activity', hasLoc: false, valKey: 'quietMs', valLabel: 'Quiet ms', placeholder: '500ms' },
+    pauseForUser:       { label: 'Manual Pause',   cat: 'wait',   icon: 'hand', hasLoc: false, valKey: 'scalar', valLabel: 'Prompt message', placeholder: 'Complete CAPTCHA / 2FA then click Resume' },
+    forEachElement:     { label: 'Loop Elements',  cat: 'loop',   icon: 'layers', hasLoc: true,  isLoop: true, valKey: 'maxItems', valLabel: 'Max items (0=all)', placeholder: '200' },
+    repeat:             { label: 'Repeat N×',      cat: 'loop',   icon: 'repeat', hasLoc: false, isLoop: true, valKey: 'times',    valLabel: 'Times (0 or infinite = ∞)', placeholder: '3' },
+    whileVisible:       { label: 'While Visible',  cat: 'loop',   icon: 'infinity', hasLoc: true,  isLoop: true, valKey: 'maxIterations', valLabel: 'Max iterations (0=∞)', placeholder: '15' },
+    forEach:            { label: 'For Each List',  cat: 'loop',   icon: 'list', hasLoc: false, isLoop: true, valKey: 'as',       valLabel: 'Variable name', placeholder: 'item' },
+    ifVisible:          { label: 'If Visible',     cat: 'branch', icon: 'gitBranch', hasLoc: true,  isBranch: true },
+    ifExists:           { label: 'If Exists',      cat: 'branch', icon: 'gitBranch', hasLoc: true,  isBranch: true },
+    ifText:             { label: 'If Text Matches',cat: 'branch', icon: 'gitBranch', hasLoc: true,  isBranch: true, valKey: 'contains', valLabel: 'Contains text', placeholder: 'Approved' },
+    ifValue:            { label: 'If Value Matches',cat:'branch', icon: 'gitBranch', hasLoc: true,  isBranch: true, valKey: 'equals',   valLabel: 'Expected value (or leave empty w/ isEmpty)', placeholder: '5' },
+    extractText:        { label: 'Extract Text',   cat: 'data',   icon: 'download', hasLoc: true,  valKey: 'saveAs', valLabel: 'Save as key', placeholder: 'title' },
+    storeVar:           { label: 'Store Variable', cat: 'data',   icon: 'variable', hasLoc: false, valKey: 'value',  valLabel: 'Value', placeholder: 'value' },
+    assertText:         { label: 'Assert Text',    cat: 'data',   icon: 'checkCircle', hasLoc: true,  valKey: 'text',   valLabel: 'Expected text', placeholder: 'Success' },
+    assertVisible:      { label: 'Assert Visible', cat: 'data',   icon: 'checkCircle', hasLoc: true },
+    assertUrl:          { label: 'Assert URL',     cat: 'data',   icon: 'checkCircle', hasLoc: false, valKey: 'scalar', valLabel: 'Expected URL substring', placeholder: '/dashboard' },
+    highlight:          { label: 'Highlight',      cat: 'act',    icon: 'sparkles', hasLoc: true }
   };
 
   const QUICK_STEP_TEMPLATES = {
@@ -71,6 +71,13 @@
     return node;
   }
 
+  function mkIcon(name, size = 12) {
+    if (root.RePlayIcons && typeof root.RePlayIcons.createIcon === 'function') {
+      return root.RePlayIcons.createIcon(name, size);
+    }
+    return el('span', 'rp-svg-icon', '');
+  }
+
   function getActionEntry(rawAction) {
     if (typeof rawAction === 'string') return { type: rawAction, param: null };
     if (!rawAction || typeof rawAction !== 'object') return null;
@@ -93,7 +100,7 @@
   }
 
   function summarizeStep(type, param) {
-    const meta = ACTION_META[type] || { label: type, cat: 'act', icon: '•' };
+    const meta = ACTION_META[type] || { label: type, cat: 'act', icon: 'click' };
     if (type === 'go') return String(typeof param === 'string' ? param : (param?.url || ''));
     if (type === 'pauseFor') return String(typeof param === 'object' ? (param?.duration || '500ms') : (param || '500ms'));
     if (type === 'pauseForUser') return String(typeof param === 'object' ? (param?.message || 'Manual checkpoint') : (param || 'Manual checkpoint'));
@@ -189,7 +196,7 @@
         const entry = getActionEntry(rawAction);
         if (!entry) return;
         const { type, param } = entry;
-        const meta = ACTION_META[type] || { label: type, cat: 'act', icon: '•', hasLoc: true };
+        const meta = ACTION_META[type] || { label: type, cat: 'act', icon: 'click', hasLoc: true };
         const pathKey = parentPath ? `${parentPath}.${idx}` : `${idx}`;
         const isExpanded = expandedKeys.has(pathKey);
         const isDisabled = Boolean(param && typeof param === 'object' && param.disabled);
@@ -232,7 +239,7 @@
         // Card Header (clickable to expand/collapse)
         const head = el('div', 'flow-card-head');
         const left = el('div', 'flow-card-left');
-        const stepBadge = el('button', `flow-num${hasBp ? ' bp-active' : ''}`, hasBp ? '●' : `${idx + 1}`);
+        const stepBadge = el('button', `flow-num${hasBp ? ' bp-active' : ''}`, hasBp ? '' : `${idx + 1}`);
         stepBadge.type = 'button';
         stepBadge.title = hasBp ? 'Remove Breakpoint' : 'Click to toggle Breakpoint (pause before this step)';
         stepBadge.addEventListener('click', (e) => {
@@ -242,7 +249,8 @@
           if (!obj.breakpoint) delete obj.breakpoint;
           commitDoc(); rerender();
         });
-        const iconSpan = el('span', `flow-icon cat-${meta.cat}`, meta.icon);
+        const iconSpan = el('span', `flow-icon cat-${meta.cat}`);
+        iconSpan.appendChild(mkIcon(meta.icon, 13));
         const info = el('div', 'flow-info');
         const titleRow = el('div', 'flow-title-row');
         titleRow.appendChild(el('span', 'flow-action-name', meta.label));
@@ -253,7 +261,7 @@
             titleRow.appendChild(el('span', 'flow-chip chip-nth', `#${param.nth}`));
           }
           if (param.delayBefore || param.delayAfter) {
-            titleRow.appendChild(el('span', 'flow-chip chip-delay', `⏱ ${param.delayBefore || 0}/${param.delayAfter || 0}`));
+            titleRow.appendChild(el('span', 'flow-chip chip-delay', `${param.delayBefore || 0}/${param.delayAfter || 0}ms`));
           }
           if (param.interactionMode && param.interactionMode !== 'auto') {
             titleRow.appendChild(el('span', 'flow-chip chip-mode', param.interactionMode));
@@ -262,7 +270,7 @@
             titleRow.appendChild(el('span', 'flow-chip chip-delay', `${param.typingDelay}ms/ch`));
           }
           if (param.retry > 0) {
-            titleRow.appendChild(el('span', 'flow-chip', `↻${param.retry}`));
+            titleRow.appendChild(el('span', 'flow-chip', `retry ${param.retry}`));
           }
           if (param.scope || param.scoped) {
             titleRow.appendChild(el('span', 'flow-chip chip-scope', 'SCOPED'));
@@ -279,12 +287,12 @@
         }
         if (liveStatus) {
           const stTxt = liveStatus.status === 'running'
-            ? '● Running'
+            ? 'Running'
             : liveStatus.status === 'passed'
-              ? `✓ ${liveStatus.durationMs ?? 0}ms${liveStatus.healed ? ' ✦' : ''}`
+              ? `${liveStatus.durationMs ?? 0}ms${liveStatus.healed ? ' healed' : ''}`
               : liveStatus.status === 'skipped'
-                ? '⊘ Skipped'
-                : '✕ Failed';
+                ? 'Skipped'
+                : 'Failed';
           titleRow.appendChild(el('span', `flow-chip chip-live-${liveStatus.status}`, stTxt));
         }
 
@@ -294,41 +302,43 @@
 
         // Quick action buttons
         const acts = el('div', 'flow-card-acts');
-        const mkAct = (label, title, fn, cls = '') => {
-          const b = el('button', `flow-mini-btn ${cls}`.trim(), label);
+        const mkAct = (iconName, title, fn, cls = '') => {
+          const b = el('button', `flow-mini-btn ${cls}`.trim());
           b.type = 'button';
           b.title = title;
+          b.setAttribute('aria-label', title);
+          b.appendChild(mkIcon(iconName, 11));
           b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
           return b;
         };
         if (depth === 0 && typeof onRunFromHere === 'function') {
-          acts.appendChild(mkAct('▶', 'Run workflow starting from this step', () => {
+          acts.appendChild(mkAct('play', 'Run workflow starting from this step', () => {
             onRunFromHere(idx + implicitUrlOffset);
           }, 'run-from'));
         }
         if (idx > 0) {
-          acts.appendChild(mkAct('▲', 'Move up', () => {
+          acts.appendChild(mkAct('chevronUp', 'Move up', () => {
             const tmp = list[idx - 1]; list[idx - 1] = list[idx]; list[idx] = tmp;
             commitDoc(); rerender();
           }));
         }
         if (idx < list.length - 1) {
-          acts.appendChild(mkAct('▼', 'Move down', () => {
+          acts.appendChild(mkAct('chevronDown', 'Move down', () => {
             const tmp = list[idx + 1]; list[idx + 1] = list[idx]; list[idx] = tmp;
             commitDoc(); rerender();
           }));
         }
-        acts.appendChild(mkAct(isDisabled ? '▶' : '⊘', isDisabled ? 'Enable step' : 'Skip/disable step', () => {
+        acts.appendChild(mkAct(isDisabled ? 'checkMark' : 'skip', isDisabled ? 'Enable step' : 'Skip/disable step', () => {
           const obj = ensureObjectParam(list, idx, type);
           obj.disabled = !obj.disabled;
           if (!obj.disabled) delete obj.disabled;
           commitDoc(); rerender();
         }));
-        acts.appendChild(mkAct('⧉', 'Duplicate step', () => {
+        acts.appendChild(mkAct('copy', 'Duplicate step', () => {
           list.splice(idx + 1, 0, JSON.parse(JSON.stringify(rawAction)));
           commitDoc(); rerender();
         }));
-        acts.appendChild(mkAct('✕', 'Delete step', () => {
+        acts.appendChild(mkAct('close', 'Delete step', () => {
           list.splice(idx, 1);
           expandedKeys.delete(pathKey);
           commitDoc(); rerender();
@@ -382,7 +392,8 @@
             kindSel.addEventListener('change', updateLoc);
             locInput.addEventListener('change', updateLoc);
 
-            const btnTest = el('button', 'btn btn-sm', '◎');
+            const btnTest = el('button', 'btn btn-sm');
+            btnTest.appendChild(mkIcon('target', 12));
             btnTest.type = 'button';
             btnTest.title = 'Highlight target element on active tab';
             btnTest.addEventListener('click', () => {
@@ -394,7 +405,8 @@
               }
             });
 
-            const btnPick = el('button', 'btn btn-sm btn-bridge', '🎯');
+            const btnPick = el('button', 'btn btn-sm btn-bridge');
+            btnPick.appendChild(mkIcon('crosshair', 12));
             btnPick.type = 'button';
             btnPick.title = 'Pick element directly from active page (Esc to cancel)';
             btnPick.addEventListener('click', () => {
@@ -420,7 +432,8 @@
                 const genVal = gen[genKey];
                 const genBar = el('div', 'insp-gen-bar');
                 genBar.appendChild(el('span', 'insp-gen-text', `Pattern detected (${gen.reason}) → ${genVal}`));
-                const btnGen = el('button', 'btn btn-sm btn-bridge', '⚡ Loop All');
+                const btnGen = el('button', 'btn btn-sm btn-bridge');
+                btnGen.append(mkIcon('zap', 11), el('span', '', 'Loop All'));
                 btnGen.type = 'button';
                 btnGen.title = 'Wrap this step in forEachElement to run across all matching rows';
                 btnGen.addEventListener('click', () => {
@@ -681,20 +694,21 @@
       palette.appendChild(el('div', 'flow-palette-label', '+ Quick Add Step'));
       const chips = el('div', 'flow-palette-chips');
       [
-        ['click', '◎ Click'],
-        ['type', '⌨ Type'],
-        ['select', '▾ Select'],
-        ['pauseFor', '⏱ Delay'],
-        ['waitForVisible', '👁 Wait'],
-        ['forEachElement', '⇶ Loop Elements'],
-        ['repeat', '⟳ Repeat'],
-        ['ifVisible', '◇ If Visible'],
-        ['ifText', '◇ If Text'],
-        ['ifValue', '◇ If Value'],
-        ['extractText', '⤓ Extract'],
-        ['pauseForUser', '✋ Pause']
-      ].forEach(([key, lbl]) => {
-        const btn = el('button', 'flow-palette-btn', lbl);
+        ['click', 'click', 'Click'],
+        ['type', 'type', 'Type'],
+        ['select', 'select', 'Select'],
+        ['pauseFor', 'clock', 'Delay'],
+        ['waitForVisible', 'eye', 'Wait'],
+        ['forEachElement', 'layers', 'Loop Elements'],
+        ['repeat', 'repeat', 'Repeat'],
+        ['ifVisible', 'gitBranch', 'If Visible'],
+        ['ifText', 'gitBranch', 'If Text'],
+        ['ifValue', 'gitBranch', 'If Value'],
+        ['extractText', 'download', 'Extract'],
+        ['pauseForUser', 'hand', 'Pause']
+      ].forEach(([key, iconName, lbl]) => {
+        const btn = el('button', 'flow-palette-btn');
+        btn.append(mkIcon(iconName, 11), el('span', '', lbl));
         btn.type = 'button';
         btn.addEventListener('click', () => {
           list.push(QUICK_STEP_TEMPLATES[key]());
@@ -747,12 +761,12 @@
       }
       chip.className = `flow-chip chip-live-${status}`;
       chip.textContent = status === 'running'
-        ? '● Running'
+        ? 'Running'
         : status === 'passed'
-          ? `✓ ${meta.durationMs ?? 0}ms${meta.healed ? ' ✦' : ''}`
+          ? `${meta.durationMs ?? 0}ms${meta.healed ? ' healed' : ''}`
           : status === 'skipped'
-            ? '⊘ Skipped'
-            : '✕ Failed';
+            ? 'Skipped'
+            : 'Failed';
       if (status === 'running' && typeof card.scrollIntoView === 'function') {
         card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }

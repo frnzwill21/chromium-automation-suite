@@ -14,14 +14,14 @@
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v5.1.0</span>
+          <span class="version-pill">v5.1.1</span>
         </div>
       </div>
       <div class="header-actions">
         <button id="btnToggleControls" class="ctrl-pill-btn" title="Execution Controls: Step Pacing, Human Jitter, Click Strategy, Typing Speed & Error Policy" aria-expanded="false">
           <span class="ctrl-dot"></span>
           <span id="ctrlSummaryLabel">0ms · Auto</span>
-          <span class="ctrl-caret">▾</span>
+          <svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
         </button>
         <button id="btnCopyId" class="icon-btn" title="Copy Re:Play Extension ID (for Re:Collector direct pairing)" aria-label="Copy Extension ID" style="width:auto;padding:0 6px;font-family:var(--font-mono);font-size:10px;font-weight:600;">ID</button>
         <button id="btnTheme" class="icon-btn" title="Toggle Dark / Light Theme" aria-label="Toggle Theme">
@@ -99,22 +99,22 @@
     <div class="controls-grid">
       <button id="btnRun" class="btn btn-primary" title="Run all steps (or all loaded CSV/JSON batch rows)">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,3 19,12 5,21"></polygon></svg>
-        <span>Run</span><span class="kbd-hint">⌃↵</span>
+        <span>Run</span><span class="kbd-hint">^↵</span>
       </button>
       <input id="runRepeatInput" class="repeat-input" type="number" min="0" max="1000" value="1" title="Repeat count: 1 = once, N = N times, 0 = ∞ infinite loop until Stop" aria-label="Repeat Count" />
       <button id="btnStep" class="btn" title="Execute next single step (Step-by-Step)">Step</button>
-      <button id="btnPause" class="btn" disabled title="Pause execution before next step (live debugger pause)">⏸</button>
+      <button id="btnPause" class="btn" disabled title="Pause execution before next step (live debugger pause)"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor" stroke="none"/></svg></button>
       <button id="btnStop" class="btn btn-danger" disabled title="Abort active execution immediately">Stop</button>
-      <button id="btnRecord" class="btn btn-record" title="Record clicks, inputs & keys across all frames (Ctrl+Shift+R)">● Rec</button>
+      <button id="btnRecord" class="btn btn-record" title="Record clicks, inputs & keys across all frames (Ctrl+Shift+R)"><svg class="rp-svg-icon" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/></svg><span>Rec</span></button>
     </div>
 
     <!-- Re:Collector Bridge Bar -->
     <div class="bridge-bar">
       <button id="btnImportClip" class="btn btn-bridge" title="Auto-import Re:Collector Scenario, Element Picker Locator, or ARIA Snapshot Refs from clipboard">
-        ⤓ Import Clipboard (Re:Collector)
+        <svg class="rp-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg><span>Import Clipboard (Re:Collector)</span>
       </button>
       <button id="btnTestLocator" class="btn" title="Highlight the next locator (including iframes & Shadow DOM) on the active page">
-        ◎ Test
+        <svg class="rp-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/></svg><span>Test</span>
       </button>
     </div>
 
@@ -135,7 +135,7 @@
     <!-- Global Pause / Breakpoint Resume Banner (visible on all tabs) -->
     <div id="resumeCard" class="heal-card global-resume-card">
       <span id="resumeText" class="heal-text">Paused for manual step</span>
-      <button id="btnResume" class="btn btn-sm btn-primary">▶ Resume</button>
+      <button id="btnResume" class="btn btn-sm btn-primary"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg><span>Resume</span></button>
     </div>
 
     <!-- Segmented Navigation Tabs -->
@@ -157,18 +157,18 @@
         <select id="flowLibrarySelect" class="select-input" aria-label="Saved Flows Library">
           <option value="">Saved Flows…</option>
         </select>
-        <button id="btnSaveToLib" class="btn btn-sm" title="Save current flow to library">💾</button>
-        <button id="btnDeleteFromLib" class="btn btn-sm btn-danger" title="Delete selected saved flow" style="display:none;">✕</button>
+        <button id="btnSaveToLib" class="btn btn-sm" title="Save current flow to library"><svg class="rp-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg></button>
+        <button id="btnDeleteFromLib" class="btn btn-sm btn-danger" title="Delete selected saved flow" style="display:none;"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="flow-topbar">
         <div class="flow-topbar-acts">
-          <button id="btnUndoFlow" class="btn btn-sm" disabled title="Undo visual edit (Ctrl+Z)">↶</button>
-          <button id="btnRedoFlow" class="btn btn-sm" disabled title="Redo visual edit (Ctrl+Y)">↷</button>
+          <button id="btnUndoFlow" class="btn btn-sm" disabled title="Undo visual edit (Ctrl+Z)"><svg class="rp-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg></button>
+          <button id="btnRedoFlow" class="btn btn-sm" disabled title="Redo visual edit (Ctrl+Y)"><svg class="rp-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg></button>
           <span id="flowMetaLabel" class="flow-meta-label">Click # for Breakpoint</span>
         </div>
         <div class="flow-topbar-acts">
           <button id="btnFlowExpandAll" class="btn btn-sm" title="Switch to raw YAML editor">Code &lt;/&gt;</button>
-          <button id="btnFlowExportPw" class="btn btn-sm btn-bridge" title="Export to Playwright (.spec.ts)">→ PW</button>
+          <button id="btnFlowExportPw" class="btn btn-sm btn-bridge" title="Export to Playwright (.spec.ts)"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg><span>PW</span></button>
         </div>
       </div>
       <div id="flowCanvas" class="flow-canvas"></div>
@@ -209,7 +209,7 @@
         <button id="btnValidate" class="btn btn-sm" title="Validate YAML syntax, actions & variables">Check</button>
         <button id="btnSaveYaml" class="btn btn-sm" title="Download current YAML file (Ctrl+S)">Save</button>
         <button id="btnLoadYaml" class="btn btn-sm" title="Load .yaml file from disk">Open</button>
-        <button id="btnExportPw" class="btn btn-sm btn-bridge" title="Export scenario to Playwright TypeScript (.spec.ts)">→ PW</button>
+        <button id="btnExportPw" class="btn btn-sm btn-bridge" title="Export scenario to Playwright TypeScript (.spec.ts)"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg><span>PW</span></button>
         <input id="fileInput" type="file" accept=".yaml,.yml,.txt" style="display:none" />
       </div>
       <div class="editor-frame">
@@ -237,7 +237,7 @@
         <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
       </div>
       <div id="logBox" class="log-box">
-        <div class="log-line info">Re:Play v5.1.0 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
+        <div class="log-line info">Re:Play v5.1.1 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
       </div>
     </section>
 
@@ -268,7 +268,7 @@
     <section id="tab-vars" class="tab-panel">
       <details class="collapsible-card">
         <summary>
-          <span class="summary-left"><span class="chevron">▸</span><span>Batch Dataset (CSV / JSON)</span></span>
+          <span class="summary-left"><span class="chevron"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span><span>Batch Dataset (CSV / JSON)</span></span>
           <span id="datasetSummaryBadge" class="dataset-meta">Single run</span>
         </summary>
         <div class="collapsible-body">
@@ -286,7 +286,7 @@
       </details>
       <details class="collapsible-card">
         <summary>
-          <span class="summary-left"><span class="chevron">▸</span><span>Schedule &amp; Webhook</span></span>
+          <span class="summary-left"><span class="chevron"><svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></span><span>Schedule &amp; Webhook</span></span>
           <span id="historyBadge" class="dataset-meta">0 runs</span>
         </summary>
         <div class="collapsible-body">
@@ -312,6 +312,7 @@
 
   <script src="js-yaml.min.js"></script>
   <script src="replay-core.js"></script>
+  <script src="icons.js"></script>
   <script src="flow-builder.js"></script>
   <script src="panel.js"></script>
 </body>

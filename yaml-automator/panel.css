@@ -1435,3 +1435,30 @@ body[data-theme="light"] .insp-gen-text {
   color: #34d399;
   border-color: rgba(16, 185, 129, 0.45);
 }
+
+/* === Re:Play v5.1.1 — Bespoke Vector Icon Alignment === */
+.rp-svg-icon {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+.btn,
+.flow-palette-btn,
+.flow-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.flow-mini-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+}
+.flow-num.bp-active::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+}

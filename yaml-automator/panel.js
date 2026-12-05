@@ -232,7 +232,11 @@
     if (btnPause) btnPause.disabled = !isRunning;
     btnRecord.disabled = isRunning;
     btnRecord.classList.toggle('active', isRecording);
-    btnRecord.textContent = isRecording ? '■ Stop Rec' : '● Rec';
+    btnRecord.innerHTML = '';
+    if (window.RePlayIcons) btnRecord.appendChild(window.RePlayIcons.createIcon(isRecording ? 'stop' : 'record', 10));
+    const recLbl = document.createElement('span');
+    recLbl.textContent = isRecording ? 'Stop Rec' : 'Rec';
+    btnRecord.appendChild(recLbl);
 
     statusDot.classList.remove('running', 'recording');
     if (isRunning) statusDot.classList.add('running');
@@ -545,7 +549,8 @@
 
   function updateThemeIcon(theme) {
     if (!btnTheme) return;
-    btnTheme.textContent = theme === 'dark' ? '☀' : '☾';
+    btnTheme.innerHTML = '';
+    if (window.RePlayIcons) btnTheme.appendChild(window.RePlayIcons.createIcon(theme === 'dark' ? 'sun' : 'moon', 14));
     btnTheme.title = theme === 'dark' ? 'Switch to Daylight Paper (Light)' : 'Switch to Midnight Slate (Dark)';
   }
 
@@ -1005,7 +1010,7 @@
     } else if (msg.type === 'PAUSED_FOR_USER') {
       resumeText.textContent = msg.message || 'Complete manual step, then click Resume';
       resumeCard?.classList.add('visible');
-      showToast('⏸ Paused — click ▶ Resume when ready.');
+      showToast('Paused — click Resume when ready.');
     } else if (msg.type === 'SELF_HEALED' && msg.healedCss) {
       lastHealSuggestion = msg;
       healText.textContent = `Healed: ${msg.originalLocator || 'locator'} → ${msg.healedCss}`;
@@ -1124,7 +1129,7 @@
           await refreshActiveTab();
           pendingPickCallback = cb;
           chrome.runtime.sendMessage({ type: 'START_ELEMENT_PICKER', tabId: activeTabId }, (res) => {
-            if (res?.ok) showToast('🎯 Click any element on the page (Esc to cancel)...');
+            if (res?.ok) showToast('Element Picker active — click any element (Esc to cancel).');
             else { pendingPickCallback = null; showToast(res?.error || 'Could not start element picker.', 'err'); }
           });
         },
@@ -1158,7 +1163,7 @@
 
     btnPause?.addEventListener('click', () => {
       chrome.runtime.sendMessage({ type: 'PAUSE_AUTOMATION' });
-      showToast('⏸ Pausing before next step…');
+      showToast('Pausing before next step…');
     });
 
     btnUndoFlow?.addEventListener('click', () => {
