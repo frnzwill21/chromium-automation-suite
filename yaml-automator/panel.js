@@ -798,6 +798,19 @@
       return;
     }
 
+    if (e.key === 'Escape') {
+      if (a11yDrawer && !a11yDrawer.classList.contains('hidden')) {
+        a11yDrawer.classList.add('hidden');
+        btnToggleA11y?.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      if (controlsDrawer && !controlsDrawer.classList.contains('hidden')) {
+        controlsDrawer.classList.add('hidden');
+        btnToggleControls?.setAttribute('aria-expanded', 'false');
+        return;
+      }
+    }
+
     const combo = formatKeyCombo(e);
     if (!combo) return;
     const tag = (document.activeElement?.tagName || '').toLowerCase();

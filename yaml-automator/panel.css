@@ -1855,17 +1855,17 @@ body[data-card-acts="always"] .flow-card-acts {
   letter-spacing: 0.04em;
 }
 .shortcuts-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 .shortcut-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11px;
-  color: var(--text-primary);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--text-secondary);
 }
 .shortcut-kbd {
   min-width: 82px;
@@ -1887,4 +1887,21 @@ body[data-card-acts="always"] .flow-card-acts {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+/* === Re:Play v5.5.2 — 360px Header & Drawer Ergonomics === */
+.icon-btn[aria-expanded="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.controls-drawer,
+.a11y-drawer {
+  max-height: 52vh;
+  overflow-y: auto;
+}
+@media (max-width: 375px) {
+  .version-pill {
+    display: none;
+  }
 }

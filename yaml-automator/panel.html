@@ -14,7 +14,7 @@
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v5.5.1</span>
+          <span class="version-pill">v5.5.2</span>
         </div>
       </div>
       <div class="header-actions">
@@ -22,11 +22,6 @@
           <button id="btnModeUser" class="mode-btn active" type="button" title="Simple User Mode (Automa-style visual workflows)">User</button>
           <button id="btnModeDev" class="mode-btn" type="button" title="Developer Mode (YAML, Logs, Breakpoints, Playwright, Batch & Schedule)">Dev</button>
         </div>
-        <button id="btnToggleControls" class="ctrl-pill-btn dev-only" title="Execution Controls: Step Pacing, Human Jitter, Click Strategy, Typing Speed & Error Policy" aria-expanded="false">
-          <span class="ctrl-dot"></span>
-          <span id="ctrlSummaryLabel">0ms · Auto</span>
-          <svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
-        </button>
         <button id="btnCopyId" class="icon-btn dev-only" title="Copy Re:Play Extension ID (for Re:Collector direct pairing)" aria-label="Copy Extension ID" style="width:auto;padding:0 6px;font-family:var(--font-mono);font-size:10px;font-weight:600;">ID</button>
         <button id="btnToggleA11y" class="icon-btn" title="Accessibility &amp; Keyboard Shortcuts" aria-label="Accessibility and Keyboard Shortcuts" aria-expanded="false">
           <svg class="rp-svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M5 9h14M12 9v5l-3 6M12 14l3 6"/></svg>
@@ -48,6 +43,11 @@
       </div>
       <span id="datasetPill" class="dataset-pill hidden" title="Loaded Batch CSV/JSON dataset rows">0 rows</span>
       <span id="refsBadge" class="refs-badge hidden" title="Loaded ARIA Snapshot refs from Re:Collector">0 refs</span>
+      <button id="btnToggleControls" class="ctrl-pill-btn dev-only" title="Execution Controls: Step Pacing, Human Jitter, Click Strategy, Typing Speed & Error Policy" aria-expanded="false">
+        <span class="ctrl-dot"></span>
+        <span id="ctrlSummaryLabel">0ms · Auto</span>
+        <svg class="rp-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+      </button>
     </div>
 
     <!-- Collapsible Accessibility & Custom Shortcuts Drawer (User & Dev Mode) -->
@@ -283,7 +283,7 @@
         <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
       </div>
       <div id="logBox" class="log-box">
-        <div class="log-line info">Re:Play v5.5.1 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
+        <div class="log-line info">Re:Play v5.5.2 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
       </div>
     </section>
 

@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.5.1 — Bespoke Vector Icon System (Zero Emoji, 24x24 Geometric Grid)
+ * Re:Play v5.5.2 — Bespoke Vector Icon System (Zero Emoji, 24x24 Geometric Grid)
  * Pure SVG DOM creation via createElementNS (100% MV3 CSP-safe, zero innerHTML,
  * crisp 1.8px rounded strokes inheriting currentColor across Dark & Light themes).
  */
