@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.2 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * Re:Play v5.0.3 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
  * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
  * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
  * controls, and 1-click Smart Generalize to forEachElement.

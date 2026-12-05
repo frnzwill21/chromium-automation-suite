@@ -758,24 +758,31 @@
     if (steps.length === 0) return;
 
     if (stepCursor >= steps.length) stepCursor = 0;
-    const step = steps[stepCursor];
+    if (stepCursor === 0) flowBuilder?.clearStatuses?.();
+    const curIdx = stepCursor;
+    const step = steps[curIdx];
+    const stepStartedAt = Date.now();
     isRunning = true;
     updateStatusUI();
     progressWrap.classList.add('visible');
-    progressStepLabel.textContent = `Step ${stepCursor + 1}: ${step.type}`;
-    progressCounter.textContent = `${stepCursor + 1} / ${steps.length}`;
-    progressFill.style.width = `${Math.round(((stepCursor + 1) / steps.length) * 100)}%`;
+    progressStepLabel.textContent = `Step ${curIdx + 1}: ${step.type}`;
+    progressCounter.textContent = `${curIdx + 1} / ${steps.length}`;
+    progressFill.style.width = `${Math.round(((curIdx + 1) / steps.length) * 100)}%`;
+    flowBuilder?.setStepStatus?.(curIdx, 'running');
 
     chrome.runtime.sendMessage(
-      { type: 'RUN_SINGLE_STEP', action: step, tabId: activeTabId, resetSession: stepCursor === 0, controls: getRunControls() },
+      { type: 'RUN_SINGLE_STEP', action: step, tabId: activeTabId, resetSession: curIdx === 0, controls: getRunControls() },
       (res) => {
         isRunning = false;
         updateStatusUI();
+        const dur = Date.now() - stepStartedAt;
         if (res?.ok) {
+          flowBuilder?.setStepStatus?.(curIdx, 'passed', { durationMs: dur });
           stepCursor++;
           showToast(`Step ${stepCursor}/${steps.length} (${step.type}) passed.`);
         } else {
-          showToast(`Step ${stepCursor + 1} failed: ${res?.error || 'error'}`, 'err');
+          flowBuilder?.setStepStatus?.(curIdx, 'failed', { durationMs: dur, error: res?.error });
+          showToast(`Step ${curIdx + 1} failed: ${res?.error || 'error'}`, 'err');
           switchTab('console');
         }
       }
