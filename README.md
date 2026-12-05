@@ -9,14 +9,14 @@ A monorepo suite of two tightly integrated **Manifest V3 Chromium extensions** s
 
 | Extension | Directory | Current Version | Release Tag |
 | :--- | :--- | :--- | :--- |
-| **Re:Collector** | [`html-extractor/`](html-extractor/) | `v3.3.1` | `recollector-v3.3.1` |
+| **Re:Collector** | [`html-extractor/`](html-extractor/) | `v3.4.0` | `recollector-v3.4.0` |
 | **Re:Play** | [`yaml-automator/`](yaml-automator/) | `v5.5.2` | `replay-v5.5.2` |
 
 ---
 
 ## Extensions Included
 
-### 1. Re:Collector (`html-extractor/` — v3.3.1)
+### 1. Re:Collector (`html-extractor/` — v3.4.0)
 Zero-leak offline web archiver, multi-page site crawler, and AI/automation extractor. See [`html-extractor/README.md`](html-extractor/README.md) for full details.
 - **Zero-Leak Offline Archive (Single-File HTML)**: Inlines external CSS (`<link>` + recursive `@import`), images (`currentSrc`, `srcset`, lazy `data-*`), fonts (with Unicode-Range pruning), `<canvas>` snapshots, and Declarative Shadow DOM; neutralizes cross-origin `<iframe>` embeds.
 - **Multi-Page Site Crawler & Manual Multi-State Bundles**: Crawls internal routes or captures authenticated SPA views into a single deduplicated DEFLATE `.zip` archive with shared `assets/` and `crawl-report.json`.
@@ -36,7 +36,7 @@ Side Panel browser automation studio powered by **[js-yaml](https://github.com/n
 
 ```text
 chromium-automation-suite/
-├── html-extractor/      # Re:Collector extension (v3.3.1)
+├── html-extractor/      # Re:Collector extension (v3.4.0)
 ├── yaml-automator/      # Re:Play extension (v5.5.2)
 ├── examples/            # Sample Taurus/Re:Play YAML workflows
 ├── scripts/             # Helper & vendor scripts
@@ -85,7 +85,7 @@ See [`examples/sample-workflow.yaml`](examples/sample-workflow.yaml) for a ready
 | [@medv/finder](https://github.com/antonmedv/finder) | Shortest unique CSS selector generator | MIT |
 | [js-yaml](https://github.com/nodeca/js-yaml) | YAML 1.2 parser & serializer | MIT |
 
-## What's New in Re:Collector v3.3.1 & Re:Play v5.5.2
+## What's New in Re:Collector v3.4.0 & Re:Play v5.5.2
 - **1-Click Direct Handoff (`Re:Collector → Re:Play`):** Send captured interactive flows directly from Re:Collector to Re:Play via Extension ID pairing (plus smart clipboard fallback).
 - **Full-Interaction Smart Recorder:** Auto-inserts `waitForVisible` + `retry: 1` for expandable/popup clicks (`[aria-expanded]`, `[aria-haspopup]`, `[data-state]`), plus **Smart Hover**, **Debounced Scroll**, **Drag-and-Drop**, and **`pauseForUser`** checkpoints for file uploads/CAPTCHA/2FA.
 - **Red-Team Hardened Security:** Visibility & destructive-action guards on Self-Healing locators, prototype-key denylist on CSV/JSON datasets, CSV formula-injection neutralization, 10s `AbortController` timeout on Webhooks, and Playwright `.spec.ts` export with dynamic `${var}` templates.

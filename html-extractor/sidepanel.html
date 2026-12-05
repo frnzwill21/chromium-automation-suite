@@ -18,12 +18,35 @@
             </div>
         </div>
         <div class="header-actions">
-            <span class="badge">v3.3</span>
+            <span class="badge">v3.4</span>
+            <button type="button" id="a11yToggleBtn" class="icon-btn" title="Accessibility &amp; Shortcuts" aria-label="Accessibility and Shortcuts" aria-expanded="false">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="5" r="2"/><path d="M5 9h14M12 9v5l-3 6M12 14l3 6"/></svg>
+            </button>
             <button type="button" id="themeToggleBtn" class="icon-btn" title="Toggle Dark / Light theme" aria-label="Toggle theme">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
             </button>
         </div>
     </header>
+
+    <section id="a11yDrawer" class="a11y-drawer hidden" aria-label="Accessibility Settings">
+        <div class="a11y-head">
+            <span>Accessibility &amp; Shortcuts</span>
+            <button type="button" id="resetA11yBtn" class="mini-ghost-btn" title="Reset accessibility settings">Reset</button>
+        </div>
+        <div class="a11y-row">
+            <span class="a11y-label">Text Size</span>
+            <div class="a11y-seg" role="group" aria-label="Text Scale">
+                <button type="button" id="scaleCompactBtn" class="a11y-pill">Compact</button>
+                <button type="button" id="scaleNormalBtn" class="a11y-pill active">Normal</button>
+                <button type="button" id="scaleLargeBtn" class="a11y-pill">Large</button>
+            </div>
+        </div>
+        <div class="a11y-toggles">
+            <label class="a11y-check"><input type="checkbox" id="highContrastChk" /><span>High Contrast</span></label>
+            <label class="a11y-check"><input type="checkbox" id="reducedMotionChk" /><span>Reduce Motion</span></label>
+            <button type="button" id="chromeKeysBtn" class="mini-ghost-btn" style="margin-left:auto;">Chrome Keys</button>
+        </div>
+    </section>
 
     <section id="pageTelemetry" class="telemetry-card">
         <div class="telemetry-top">
@@ -116,7 +139,7 @@
         </div>
     </section>
 
-    <details id="offlineOptionsPanel" class="options-panel" open>
+    <details id="offlineOptionsPanel" class="options-panel">
         <summary>
             <span class="summary-title">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
@@ -207,6 +230,11 @@
         <div id="failedUrlsBox" class="failed-urls"></div>
         <button type="button" id="copyYamlFlowBtn" class="btn-yaml-bridge">Copy Captured Flow as Re:Play YAML</button>
         <button type="button" id="sendToRePlayBtn" class="btn-yaml-bridge" style="display:none;margin-top:6px;">Send Directly to Re:Play (1-Click)</button>
+        <div id="replayPairBar" class="replay-pair-bar hidden">
+            <input type="text" id="replayIdInput" class="replay-pair-input" placeholder="Paste Re:Play Extension ID (from Dev → ID)…" aria-label="Re:Play Extension ID" />
+            <button type="button" id="confirmPairBtn" class="mini-primary-btn">Pair &amp; Send</button>
+            <button type="button" id="cancelPairBtn" class="mini-ghost-btn">Cancel</button>
+        </div>
     </div>
 
     <section id="inspectorCard" class="inspector-card">
@@ -221,7 +249,7 @@
     </section>
 
     <footer class="footer">
-        <span class="footer-item"><kbd>Ctrl+Shift+E</kbd> Panel</span>
+        <span class="footer-item"><kbd>Ctrl+Shift+E</kbd> Side Panel</span>
         <span class="footer-item"><kbd>Ctrl+Shift+X</kbd> Picker</span>
     </footer>
 

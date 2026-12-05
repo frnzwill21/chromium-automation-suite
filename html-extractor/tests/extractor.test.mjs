@@ -161,9 +161,9 @@ function makeEl(tag, attrs = {}, children = [], props = {}) {
     return el;
 }
 
-test('manifest.json is v3.3.1 with icons, contextMenus, commands, panel.css, and Manual Bundle UI', () => {
+test('manifest.json is v3.4.0 with icons, contextMenus, commands, panel.css, and Manual Bundle UI', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(extractorDir, 'manifest.json'), 'utf8'));
-    assert.equal(manifest.version, '3.3.1');
+    assert.equal(manifest.version, '3.4.0');
     assert.ok(!manifest.permissions.includes('clipboardWrite'));
     assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'scripting', 'downloads', 'sidePanel', 'storage', 'contextMenus']);
     assert.deepEqual(manifest.host_permissions, ['<all_urls>']);
@@ -184,7 +184,7 @@ test('manifest.json is v3.3.1 with icons, contextMenus, commands, panel.css, and
     assert.ok(popupHtml.includes('id="auditCard"'));
     assert.ok(popupHtml.includes('id="presetBar"'));
     assert.ok(popupHtml.includes('id="copyYamlFlowBtn"'));
-    assert.ok(popupHtml.includes('>v3.3<'));
+    assert.ok(popupHtml.includes('>v3.4<'));
     assert.ok(popupHtml.includes('id="pageTelemetry"'));
     assert.ok(popupHtml.includes('id="modeGrid"'));
     assert.ok(popupHtml.includes('id="quickPresets"'));
@@ -197,7 +197,7 @@ test('manifest.json is v3.3.1 with icons, contextMenus, commands, panel.css, and
     assert.ok(sidepanelHtml.includes('href="panel.css"'));
     assert.ok(sidepanelHtml.includes('data-ui-context="sidepanel"'));
     assert.ok(sidepanelHtml.includes('id="bundlePanel"'));
-    assert.ok(sidepanelHtml.includes('>v3.3<'));
+    assert.ok(sidepanelHtml.includes('>v3.4<'));
 });
 
 test('vendor libs defuddle.js and finder.js expose expected APIs', () => {
@@ -848,4 +848,15 @@ test('v2.7.0 Interactive State & Popup Harvester: safe trigger filtering, popup 
     } finally {
         globalThis.document = prevDoc;
     }
+});
+
+test('v3.4.0 Re:Play parity: inline Re:Play Pairing bar (no window.prompt), Accessibility drawer & zero emojis', () => {
+    const popupHtml = fs.readFileSync(path.join(extractorDir, 'popup.html'), 'utf8');
+    const popupJs = fs.readFileSync(path.join(extractorDir, 'popup.js'), 'utf8');
+    const panelCss = fs.readFileSync(path.join(extractorDir, 'panel.css'), 'utf8');
+    assert.equal(popupJs.includes('window.prompt'), false, 'popup.js must NOT use window.prompt in Side Panel');
+    assert.ok(popupHtml.includes('id="replayPairBar"') && popupHtml.includes('id="a11yDrawer"'), 'Inline pairing bar and A11y drawer must exist');
+    assert.ok(panelCss.includes('body[data-contrast="high"]') && panelCss.includes('body[data-motion="reduced"]'), 'CSS must support high contrast & reduced motion');
+    const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}]/u;
+    assert.equal(emojiRe.test(popupHtml) || emojiRe.test(popupJs), false, 'Zero emojis allowed in Re:Collector UI');
 });

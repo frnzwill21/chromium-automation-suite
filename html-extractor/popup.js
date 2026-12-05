@@ -977,18 +977,13 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
     });
 
     const REPLAY_EXT_ID_KEY = 'recollector_replay_ext_id';
-    sendToRePlayBtn?.addEventListener('click', async () => {
-        if (!lastCapturedYaml) return;
-        const stored = await new Promise((resolve) => {
-            if (!chrome.storage?.local) return resolve({});
-            chrome.storage.local.get([REPLAY_EXT_ID_KEY], (r) => resolve(r || {}));
-        });
-        let replayId = (stored[REPLAY_EXT_ID_KEY] || '').trim();
-        if (!replayId) {
-            replayId = (window.prompt('Paste your Re:Play Extension ID (click the "ID" button in Re:Play header):') || '').trim();
-            if (!replayId) return;
-            chrome.storage?.local?.set?.({ [REPLAY_EXT_ID_KEY]: replayId });
-        }
+    const replayPairBar = document.getElementById('replayPairBar');
+    const replayIdInput = document.getElementById('replayIdInput');
+    const confirmPairBtn = document.getElementById('confirmPairBtn');
+    const cancelPairBtn = document.getElementById('cancelPairBtn');
+
+    function dispatchToRePlay(replayId) {
+        if (!lastCapturedYaml || !replayId) return;
         try {
             chrome.runtime.sendMessage(
                 replayId,
@@ -997,13 +992,92 @@ if (typeof document !== 'undefined' && typeof document.getElementById === 'funct
                     if (chrome.runtime.lastError || !resp?.ok) {
                         setStatus('Could not reach Re:Play ID (check ID or use Copy YAML).', 'error');
                         chrome.storage?.local?.remove?.(REPLAY_EXT_ID_KEY);
+                        replayPairBar?.classList.remove('hidden');
+                        replayIdInput?.focus();
                     } else {
+                        replayPairBar?.classList.add('hidden');
                         setStatus(`Sent captured flow directly to Re:Play v${resp.version || ''}!`, 'success');
                     }
                 }
             );
         } catch (err) {
             setStatus(`Re:Play handoff error: ${err.message}`, 'error');
+        }
+    }
+
+    function commitPairAndSend() {
+        const cleanId = String(replayIdInput?.value || '').trim();
+        if (!cleanId) { setStatus('Please paste your Re:Play Extension ID.', 'error'); return; }
+        chrome.storage?.local?.set?.({ [REPLAY_EXT_ID_KEY]: cleanId });
+        dispatchToRePlay(cleanId);
+    }
+
+    confirmPairBtn?.addEventListener('click', commitPairAndSend);
+    cancelPairBtn?.addEventListener('click', () => replayPairBar?.classList.add('hidden'));
+    replayIdInput?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); commitPairAndSend(); }
+        else if (e.key === 'Escape') { e.preventDefault(); replayPairBar?.classList.add('hidden'); }
+    });
+
+    sendToRePlayBtn?.addEventListener('click', async () => {
+        if (!lastCapturedYaml) return;
+        const stored = await new Promise((resolve) => {
+            if (!chrome.storage?.local) return resolve({});
+            chrome.storage.local.get([REPLAY_EXT_ID_KEY], (r) => resolve(r || {}));
+        });
+        const replayId = (stored[REPLAY_EXT_ID_KEY] || '').trim();
+        if (!replayId) {
+            replayPairBar?.classList.remove('hidden');
+            replayIdInput?.focus();
+            setStatus('Paste your Re:Play Extension ID below and click Pair & Send.', 'info');
+            return;
+        }
+        dispatchToRePlay(replayId);
+    });
+
+    // --- v3.4.0: Accessibility Drawer Parity (with Re:Play v5.5+) ---
+    const A11Y_STORAGE_KEY = 'recollector_a11y_cfg';
+    const DEFAULT_A11Y = { fontScale: 'normal', highContrast: false, reducedMotion: false };
+    const a11yToggleBtn = document.getElementById('a11yToggleBtn');
+    const a11yDrawer = document.getElementById('a11yDrawer');
+    const resetA11yBtn = document.getElementById('resetA11yBtn');
+    const scaleCompactBtn = document.getElementById('scaleCompactBtn');
+    const scaleNormalBtn = document.getElementById('scaleNormalBtn');
+    const scaleLargeBtn = document.getElementById('scaleLargeBtn');
+    const highContrastChk = document.getElementById('highContrastChk');
+    const reducedMotionChk = document.getElementById('reducedMotionChk');
+    const chromeKeysBtn = document.getElementById('chromeKeysBtn');
+    let a11yCfg = { ...DEFAULT_A11Y };
+
+    function applyA11y(cfg, persist = true) {
+        a11yCfg = { ...DEFAULT_A11Y, ...(cfg || {}) };
+        document.body.dataset.scale = a11yCfg.fontScale || 'normal';
+        document.body.dataset.contrast = a11yCfg.highContrast ? 'high' : 'normal';
+        document.body.dataset.motion = a11yCfg.reducedMotion ? 'reduced' : 'normal';
+        scaleCompactBtn?.classList.toggle('active', a11yCfg.fontScale === 'compact');
+        scaleNormalBtn?.classList.toggle('active', a11yCfg.fontScale === 'normal');
+        scaleLargeBtn?.classList.toggle('active', a11yCfg.fontScale === 'large');
+        if (highContrastChk) highContrastChk.checked = Boolean(a11yCfg.highContrast);
+        if (reducedMotionChk) reducedMotionChk.checked = Boolean(a11yCfg.reducedMotion);
+        if (persist) chrome.storage?.local?.set?.({ [A11Y_STORAGE_KEY]: a11yCfg });
+    }
+
+    chrome.storage?.local?.get?.([A11Y_STORAGE_KEY], (r) => applyA11y(r?.[A11Y_STORAGE_KEY], false));
+    a11yToggleBtn?.addEventListener('click', () => {
+        const open = a11yDrawer?.classList.toggle('hidden') === false;
+        a11yToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    scaleCompactBtn?.addEventListener('click', () => applyA11y({ ...a11yCfg, fontScale: 'compact' }));
+    scaleNormalBtn?.addEventListener('click', () => applyA11y({ ...a11yCfg, fontScale: 'normal' }));
+    scaleLargeBtn?.addEventListener('click', () => applyA11y({ ...a11yCfg, fontScale: 'large' }));
+    highContrastChk?.addEventListener('change', () => applyA11y({ ...a11yCfg, highContrast: highContrastChk.checked }));
+    reducedMotionChk?.addEventListener('change', () => applyA11y({ ...a11yCfg, reducedMotion: reducedMotionChk.checked }));
+    chromeKeysBtn?.addEventListener('click', () => chrome.tabs?.create?.({ url: 'chrome://extensions/shortcuts' }));
+    resetA11yBtn?.addEventListener('click', () => applyA11y(DEFAULT_A11Y, true));
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && a11yDrawer && !a11yDrawer.classList.contains('hidden')) {
+            a11yDrawer.classList.add('hidden');
+            a11yToggleBtn?.setAttribute('aria-expanded', 'false');
         }
     });
 
