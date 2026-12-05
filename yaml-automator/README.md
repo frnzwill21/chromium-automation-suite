@@ -16,4 +16,5 @@
    ```bash
    node yaml-automator/tests/replay.test.js
    node yaml-automator/tests/dom-integration.test.js
+   node yaml-automator/tests/adversarial-e2e.test.js
    ```
