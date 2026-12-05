@@ -123,7 +123,15 @@
     if (persist) chrome.storage?.local?.set?.({ [STORAGE_KEYS.A11Y]: a11yCfg });
   }
 
+  function updateRunKbdHint() {
+    const hint = btnRun?.querySelector?.('.kbd-hint');
+    if (!hint) return;
+    const raw = String(shortcutCfg.run || DEFAULT_SHORTCUTS.run);
+    hint.textContent = raw.replace('Ctrl+', '^').replace('Alt+', '⌥').replace('Shift+', '⇧').replace('Enter', '↵');
+  }
+
   function renderShortcutsList() {
+    updateRunKbdHint();
     if (!shortcutsList) return;
     shortcutsList.innerHTML = '';
     Object.keys(SHORTCUT_LABELS).forEach((actionKey) => {
@@ -772,6 +780,16 @@
       }
       const combo = formatKeyCombo(e);
       if (!combo) return;
+      const isFnKey = /^F([1-9]|1[0-2])$/.test(e.key || '');
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !isFnKey) {
+        showToast('Use Ctrl, Alt, or F1–F12 for shortcuts.', 'err');
+        return;
+      }
+      const conflict = Object.entries(shortcutCfg).find(([k, v]) => k !== capturingShortcutKey && v === combo);
+      if (conflict) {
+        showToast(`${combo} is already used by ${SHORTCUT_LABELS[conflict[0]] || conflict[0]}.`, 'err');
+        return;
+      }
       shortcutCfg[capturingShortcutKey] = combo;
       capturingShortcutKey = null;
       chrome.storage?.local?.set?.({ [STORAGE_KEYS.SHORTCUTS]: shortcutCfg });

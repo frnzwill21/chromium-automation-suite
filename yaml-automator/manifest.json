@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Re:Play",
-  "version": "5.5.0",
+  "version": "5.5.1",
   "description": "YAML Browser Automation Studio \u2014 Self-Healing Locators, Playwright .spec.ts Export, Visual HTML Trace, Scheduled Alarms + Webhooks, Control Flow, Cross-Frame iframe & Shadow DOM, Batch CSV/JSON Loops & Re:Collector Bridge.",
   "icons": {
     "16": "icons/icon16.png",
