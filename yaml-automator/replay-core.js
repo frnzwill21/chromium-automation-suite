@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.3 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
+ * Re:Play v5.1.0 — Pure Core Engine (Shared by Service Worker, Side Panel & Node Tests)
  * Supports Re:Collector v3.3.0 (Name/CSS/XPath, Captured Flows, ARIA Snapshot `refs:`),
  * Control Flow (`ifVisible`, `ifExists`, `continueOnError`, `storeVar`, `waitForNetworkIdle`),
  * Data-Driven CSV/JSON Batch Loops, and Auto-Retry metadata.
@@ -40,6 +40,8 @@
     'storeVar',
     'ifExists',
     'ifVisible',
+    'ifText',
+    'ifValue',
     'repeat',
     'whileVisible',
     'forEach',
@@ -262,6 +264,7 @@
           retryDelay: 500,
           continueOnError: Boolean(param.continueOnError ?? reqContinue),
           disabled: Boolean(param.disabled),
+          breakpoint: Boolean(param.breakpoint),
           delayBefore: param.delayBefore !== undefined ? parseDurationMs(param.delayBefore, 0) : 0,
           delayAfter: param.delayAfter !== undefined ? parseDurationMs(param.delayAfter, 0) : 0,
           scenarioName,
@@ -290,6 +293,7 @@
           retryDelay: 500,
           continueOnError: Boolean(param.continueOnError ?? reqContinue),
           disabled: Boolean(param.disabled),
+          breakpoint: Boolean(param.breakpoint),
           delayBefore: param.delayBefore !== undefined ? parseDurationMs(param.delayBefore, 0) : 0,
           delayAfter: param.delayAfter !== undefined ? parseDurationMs(param.delayAfter, 0) : 0,
           scenarioName,
@@ -313,11 +317,12 @@
         return {
           stepIndex: indexHolder.count++,
           type,
-          param: { ...resolvedCond, maxItems, actions: bodySteps },
+          param: { ...resolvedCond, maxItems, scope: Boolean(param.scope ?? param.scoped), actions: bodySteps },
           retry: 0,
           retryDelay: 500,
           continueOnError: Boolean(param.continueOnError ?? reqContinue),
           disabled: Boolean(param.disabled),
+          breakpoint: Boolean(param.breakpoint),
           delayBefore: param.delayBefore !== undefined ? parseDurationMs(param.delayBefore, 0) : 0,
           delayAfter: param.delayAfter !== undefined ? parseDurationMs(param.delayAfter, 0) : 0,
           scenarioName,
@@ -344,6 +349,7 @@
           retryDelay: 500,
           continueOnError: Boolean(param.continueOnError ?? reqContinue),
           disabled: Boolean(param.disabled),
+          breakpoint: Boolean(param.breakpoint),
           delayBefore: param.delayBefore !== undefined ? parseDurationMs(param.delayBefore, 0) : 0,
           delayAfter: param.delayAfter !== undefined ? parseDurationMs(param.delayAfter, 0) : 0,
           scenarioName,
@@ -352,7 +358,7 @@
       }
 
       // Handle conditional branches (ifExists / ifVisible)
-      if ((type === 'ifExists' || type === 'ifVisible') && param && typeof param === 'object') {
+      if ((type === 'ifExists' || type === 'ifVisible' || type === 'ifText' || type === 'ifValue') && param && typeof param === 'object') {
         const thenRaw = Array.isArray(param.then) ? param.then : [];
         const elseRaw = Array.isArray(param.else) ? param.else : [];
         const condParam = { ...param };
@@ -374,6 +380,7 @@
           retryDelay: 500,
           continueOnError: Boolean(param.continueOnError ?? reqContinue),
           disabled: Boolean(param.disabled),
+          breakpoint: Boolean(param.breakpoint),
           delayBefore: param.delayBefore !== undefined ? parseDurationMs(param.delayBefore, 0) : 0,
           delayAfter: param.delayAfter !== undefined ? parseDurationMs(param.delayAfter, 0) : 0,
           scenarioName,
@@ -396,6 +403,8 @@
     
       const isObjParam = param && typeof param === 'object' && !Array.isArray(param);
       const disabled = isObjParam ? Boolean(param.disabled) : false;
+      const breakpoint = isObjParam ? Boolean(param.breakpoint) : false;
+      const skipIfFilled = isObjParam ? Boolean(param.skipIfFilled) : false;
       const delayBefore = isObjParam && param.delayBefore !== undefined ? parseDurationMs(param.delayBefore, 0) : 0;
       const delayAfter = isObjParam && param.delayAfter !== undefined ? parseDurationMs(param.delayAfter, 0) : 0;
       const interactionMode = isObjParam && typeof param.interactionMode === 'string' ? param.interactionMode.trim().toLowerCase() : '';
@@ -410,6 +419,8 @@
         retryDelay,
         continueOnError,
         disabled,
+        breakpoint,
+        skipIfFilled,
         delayBefore,
         delayAfter,
         interactionMode,
@@ -959,7 +970,7 @@ scenarios:
 
 
 
-  // --- v5.0.3: Export Re:Play YAML to Playwright (.spec.ts) ---
+  // --- v5.1.0: Export Re:Play YAML to Playwright (.spec.ts) ---
   function locatorToPlaywright(locators) {
     if (!Array.isArray(locators) || locators.length === 0) return "page.locator('body')";
     const first = locators[0];
@@ -1120,8 +1131,18 @@ scenarios:
       lines.push(`${indent}for (const ${itemVar} of ${itemsJson}) {`);
       for (const sub of param?.actions || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, bodyMap));
       lines.push(`${indent}}`);
-    } else if (type === 'ifVisible' || type === 'ifExists') {
-      const checkExpr = type === 'ifVisible' ? `await ${locExpr}.isVisible()` : `(await ${locExpr}.count()) > 0`;
+    } else if (type === 'ifVisible' || type === 'ifExists' || type === 'ifText' || type === 'ifValue') {
+      let checkExpr = type === 'ifVisible' ? `await ${locExpr}.isVisible()` : `(await ${locExpr}.count()) > 0`;
+      if (type === 'ifText') {
+        const exp = JSON.stringify(String(param?.contains ?? param?.equals ?? param?.text ?? ''));
+        checkExpr = param?.equals !== undefined
+          ? `((await ${locExpr}.innerText()).trim() === ${exp})`
+          : `(await ${locExpr}.innerText()).includes(${exp})`;
+      } else if (type === 'ifValue') {
+        if (param?.isEmpty) checkExpr = `((await ${locExpr}.inputValue()).trim() === '')`;
+        else if (param?.isFilled) checkExpr = `((await ${locExpr}.inputValue()).trim() !== '')`;
+        else checkExpr = `((await ${locExpr}.inputValue()) === ${JSON.stringify(String(param?.equals ?? param?.value ?? ''))})`;
+      }
       lines.push(`${indent}if (${checkExpr}) {`);
       for (const sub of param?.then || []) lines.push(...stepToPlaywrightLines(sub, indent + '  ', usedVars, varMap));
       if (Array.isArray(param?.else) && param.else.length > 0) {
@@ -1152,7 +1173,7 @@ scenarios:
     const out = [
       `import { test, expect } from '@playwright/test';`,
       '',
-      `// Generated by Re:Play v5.0.3`,
+      `// Generated by Re:Play v5.1.0`,
       `test(${JSON.stringify(title)}, async ({ page }) => {`
     ];
     const usedVars = new Set();
@@ -1164,7 +1185,7 @@ scenarios:
     return { ok: true, code: out.join('\n'), stepCount: norm.steps.length };
   }
 
-  // --- v5.0.3: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
+  // --- v5.1.0: Self-Contained Visual HTML Trace Report (strict data-URI validation) ---
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -1258,7 +1279,7 @@ scenarios:
 </html>`;
   }
 
-  // --- v5.0.3: Smart Locator Generalizer (converts single-row locator into multi-row pattern) ---
+  // --- v5.1.0: Smart Locator Generalizer (converts single-row locator into multi-row pattern) ---
   function generalizeLocator(loc) {
     if (!loc || typeof loc !== 'object') return null;
     if (loc.Name) {

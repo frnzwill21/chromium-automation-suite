@@ -14,7 +14,7 @@
         <img src="icons/icon48.png" alt="Re:Play" class="brand-logo" />
         <div class="brand-title">
           <span>Re:Play</span>
-          <span class="version-pill">v5.0.3</span>
+          <span class="version-pill">v5.1.0</span>
         </div>
       </div>
       <div class="header-actions">
@@ -103,6 +103,7 @@
       </button>
       <input id="runRepeatInput" class="repeat-input" type="number" min="0" max="1000" value="1" title="Repeat count: 1 = once, N = N times, 0 = ∞ infinite loop until Stop" aria-label="Repeat Count" />
       <button id="btnStep" class="btn" title="Execute next single step (Step-by-Step)">Step</button>
+      <button id="btnPause" class="btn" disabled title="Pause execution before next step (live debugger pause)">⏸</button>
       <button id="btnStop" class="btn btn-danger" disabled title="Abort active execution immediately">Stop</button>
       <button id="btnRecord" class="btn btn-record" title="Record clicks, inputs & keys across all frames (Ctrl+Shift+R)">● Rec</button>
     </div>
@@ -131,6 +132,12 @@
     <!-- Toast Notification -->
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+    <!-- Global Pause / Breakpoint Resume Banner (visible on all tabs) -->
+    <div id="resumeCard" class="heal-card global-resume-card">
+      <span id="resumeText" class="heal-text">Paused for manual step</span>
+      <button id="btnResume" class="btn btn-sm btn-primary">▶ Resume</button>
+    </div>
+
     <!-- Segmented Navigation Tabs -->
     <nav class="tabs-bar" role="tablist">
       <button class="tab-btn active" data-tab="flow" role="tab" aria-selected="true">Flow</button>
@@ -146,8 +153,19 @@
 
     <!-- Tab 1: Interactive Visual Flow Builder -->
     <section id="tab-flow" class="tab-panel active">
+      <div class="flow-library-bar">
+        <select id="flowLibrarySelect" class="select-input" aria-label="Saved Flows Library">
+          <option value="">Saved Flows…</option>
+        </select>
+        <button id="btnSaveToLib" class="btn btn-sm" title="Save current flow to library">💾</button>
+        <button id="btnDeleteFromLib" class="btn btn-sm btn-danger" title="Delete selected saved flow" style="display:none;">✕</button>
+      </div>
       <div class="flow-topbar">
-        <span id="flowMetaLabel" class="flow-meta-label">Visual Flow · Two-Way YAML Sync</span>
+        <div class="flow-topbar-acts">
+          <button id="btnUndoFlow" class="btn btn-sm" disabled title="Undo visual edit (Ctrl+Z)">↶</button>
+          <button id="btnRedoFlow" class="btn btn-sm" disabled title="Redo visual edit (Ctrl+Y)">↷</button>
+          <span id="flowMetaLabel" class="flow-meta-label">Click # for Breakpoint</span>
+        </div>
         <div class="flow-topbar-acts">
           <button id="btnFlowExpandAll" class="btn btn-sm" title="Switch to raw YAML editor">Code &lt;/&gt;</button>
           <button id="btnFlowExportPw" class="btn btn-sm btn-bridge" title="Export to Playwright (.spec.ts)">→ PW</button>
@@ -207,10 +225,6 @@
         <button id="btnExportTrace" class="btn btn-sm btn-bridge" title="Download visual HTML Trace Report of latest run">Trace HTML</button>
         <button id="btnClearLogs" class="btn btn-sm">Clear</button>
       </div>
-      <div id="resumeCard" class="heal-card">
-        <span id="resumeText" class="heal-text">Paused for manual step</span>
-        <button id="btnResume" class="btn btn-sm btn-primary">▶ Resume</button>
-      </div>
       <div id="healCard" class="heal-card">
         <span id="healText" class="heal-text">Self-healed selector ready</span>
         <button id="btnApplyHeal" class="btn btn-sm">Heal YAML</button>
@@ -223,7 +237,7 @@
         <img id="shotImg" class="shot-img" alt="Failure screenshot preview" />
       </div>
       <div id="logBox" class="log-box">
-        <div class="log-line info">Re:Play v5.0.3 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
+        <div class="log-line info">Re:Play v5.1.0 Studio ready — Visual Flow Builder + Full Execution Controls.</div>
       </div>
     </section>
 

@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.3 — Real DOM Integration Test Suite
+ * Re:Play v5.1.0 — Real DOM Integration Test Suite
  * Extracts `injectExecuteAction` directly from `background.js` and executes it
  * against a simulated browser DOM (Light DOM + Shadow DOM + Event Dispatch).
  */
@@ -143,7 +143,7 @@ function test(name, fn) {
   }
 }
 
-console.log('=== Re:Play v5.0.3 DOM Integration Test Suite ===');
+console.log('=== Re:Play v5.1.0 DOM Integration Test Suite ===');
 
 test('Name locator (Re:Collector Element Picker) locates & types into input with InputEvent + change', () => {
   const { exec, els } = createSandbox();
@@ -344,7 +344,7 @@ test('Text locator counts and targets multiple identical text elements via count
 });
 
 
-test('v5.0.3 click interactionMode supports native, js, and dblclick strategies', () => {
+test('v5.1.0 click interactionMode supports native, js, and dblclick strategies', () => {
   const { exec, els } = createSandbox();
   const rNative = exec('click', { locators: [{ ID: 'open-menu' }], interactionMode: 'native' });
   assert.strictEqual(rNative.ok, true);
@@ -363,7 +363,7 @@ test('v5.0.3 click interactionMode supports native, js, and dblclick strategies'
 });
 
 
-test('v5.0.3 scrollBehavior none skips scrollIntoView on select and click', () => {
+test('v5.1.0 scrollBehavior none skips scrollIntoView on select and click', () => {
   const { exec, els } = createSandbox();
   let scrolled = 0;
   els.selectEl.scrollIntoView = () => { scrolled++; };
@@ -373,6 +373,21 @@ test('v5.0.3 scrollBehavior none skips scrollIntoView on select and click', () =
   assert.strictEqual(r1.ok, true);
   assert.strictEqual(r2.ok, true);
   assert.strictEqual(scrolled, 0, 'scrollBehavior: none must skip scrollIntoView on all actions');
+});
+
+
+test('v5.1.0 skipIfFilled skips already-filled inputs/selects & probeElement returns text and value', () => {
+  const { exec, els } = createSandbox();
+  els.inputNameEl.value = 'existing@example.com';
+  const rSkip = exec('type', { locators: [{ Name: 'student_nisn' }], text: 'new@example.com', skipIfFilled: true });
+  assert.strictEqual(rSkip.ok, true);
+  assert.strictEqual(rSkip.skipped, true, 'type with skipIfFilled must skip non-empty input');
+  assert.strictEqual(els.inputNameEl.value, 'existing@example.com', 'Existing value must remain untouched');
+
+  const pr = exec('probeElement', { locators: [{ Name: 'student_nisn' }] });
+  assert.strictEqual(pr.ok, true);
+  assert.strictEqual(pr.found, true);
+  assert.strictEqual(pr.value, 'existing@example.com', 'probeElement must return current input value for ifValue');
 });
 
 console.log(`\nDOM Integration Result: ${passed} passed, ${failed} failed.`);

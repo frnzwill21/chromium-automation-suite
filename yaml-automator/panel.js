@@ -49,6 +49,45 @@
   const ctrlTypingDelay = $('ctrlTypingDelay');
   const ctrlScrollBehavior = $('ctrlScrollBehavior');
   const ctrlOnError = $('ctrlOnError');
+  const btnPause = $('btnPause');
+  const flowLibrarySelect = $('flowLibrarySelect');
+  const btnSaveToLib = $('btnSaveToLib');
+  const btnDeleteFromLib = $('btnDeleteFromLib');
+  const btnUndoFlow = $('btnUndoFlow');
+  const btnRedoFlow = $('btnRedoFlow');
+
+  let savedFlows = {};
+  let undoStack = [];
+  let redoStack = [];
+  let pendingPickCallback = null;
+
+  function updateUndoRedoButtons() {
+    if (btnUndoFlow) btnUndoFlow.disabled = undoStack.length === 0;
+    if (btnRedoFlow) btnRedoFlow.disabled = redoStack.length === 0;
+  }
+
+  function pushUndoSnapshot(prevYaml) {
+    if (typeof prevYaml !== 'string') return;
+    if (undoStack.length > 0 && undoStack[undoStack.length - 1] === prevYaml) return;
+    undoStack.push(prevYaml);
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack = [];
+    updateUndoRedoButtons();
+  }
+
+  function renderLibraryDropdown(selectedName = '') {
+    if (!flowLibrarySelect) return;
+    const names = Object.keys(savedFlows).sort((a, b) => a.localeCompare(b));
+    flowLibrarySelect.innerHTML = '<option value="">Saved Flows (' + names.length + ')…</option>';
+    names.forEach((n) => {
+      const opt = document.createElement('option');
+      opt.value = n;
+      opt.textContent = n;
+      if (n === selectedName) opt.selected = true;
+      flowLibrarySelect.appendChild(opt);
+    });
+    if (btnDeleteFromLib) btnDeleteFromLib.style.display = flowLibrarySelect.value ? '' : 'none';
+  }
 
   let flowBuilder = null;
   let syncingFromFlow = false;
@@ -156,7 +195,8 @@
     VARS: 'replay_runtime_vars',
     REFS: 'replay_external_refs',
     HANDOFF: 'replay_pending_handoff',
-    CONTROLS: 'replay_run_controls'
+    CONTROLS: 'replay_run_controls',
+    LIBRARY: 'replay_saved_flows'
   };
 
   // --- Utilities ---
@@ -189,6 +229,7 @@
     btnRun.disabled = isRunning || isRecording;
     btnStep.disabled = isRunning || isRecording;
     btnStop.disabled = !isRunning;
+    if (btnPause) btnPause.disabled = !isRunning;
     btnRecord.disabled = isRunning;
     btnRecord.classList.toggle('active', isRecording);
     btnRecord.textContent = isRecording ? '■ Stop Rec' : '● Rec';
@@ -954,11 +995,17 @@
     } else if (msg.type === 'EXTRACTED_DATA' && msg.row) {
       extractedRows.push(msg.row);
       renderDataTable();
+    } else if (msg.type === 'PICKED_ELEMENT' && Array.isArray(msg.locators)) {
+      if (typeof pendingPickCallback === 'function') {
+        const cb = pendingPickCallback;
+        pendingPickCallback = null;
+        cb(msg.locators);
+        showToast(`Picked <${msg.tag || 'element'}>!`);
+      }
     } else if (msg.type === 'PAUSED_FOR_USER') {
       resumeText.textContent = msg.message || 'Complete manual step, then click Resume';
       resumeCard?.classList.add('visible');
-      switchTab('console');
-      showToast('Paused for manual step — click ▶ Resume when ready.');
+      showToast('⏸ Paused — click ▶ Resume when ready.');
     } else if (msg.type === 'SELF_HEALED' && msg.healedCss) {
       lastHealSuggestion = msg;
       healText.textContent = `Healed: ${msg.originalLocator || 'locator'} → ${msg.healedCss}`;
@@ -1048,10 +1095,14 @@
 
     applyRunControlsUI(stored[STORAGE_KEYS.CONTROLS]);
 
+    savedFlows = (stored[STORAGE_KEYS.LIBRARY] && typeof stored[STORAGE_KEYS.LIBRARY] === 'object') ? stored[STORAGE_KEYS.LIBRARY] : {};
+    renderLibraryDropdown();
+
     if (flowCanvas && window.RePlayFlowBuilder) {
       flowBuilder = window.RePlayFlowBuilder.createFlowBuilder({
         container: flowCanvas,
         onYamlChange: (newYaml) => {
+          pushUndoSnapshot(yamlEditor.value);
           syncingFromFlow = true;
           try {
             yamlEditor.value = newYaml;
@@ -1069,9 +1120,113 @@
             else showToast(res?.error || 'Element not found on active page.', 'err');
           });
         },
+        onPickElement: async (cb) => {
+          await refreshActiveTab();
+          pendingPickCallback = cb;
+          chrome.runtime.sendMessage({ type: 'START_ELEMENT_PICKER', tabId: activeTabId }, (res) => {
+            if (res?.ok) showToast('🎯 Click any element on the page (Esc to cancel)...');
+            else { pendingPickCallback = null; showToast(res?.error || 'Could not start element picker.', 'err'); }
+          });
+        },
+        onRunFromHere: async (startIdx) => {
+          if (isRunning) { showToast('Automation is already running.', 'err'); return; }
+          await refreshActiveTab();
+          const compiled = getCompiledRuns();
+          if (!compiled) return;
+          shotCard.classList.remove('visible');
+          lastFailureShotUrl = '';
+          isRunning = true;
+          stepCursor = startIdx;
+          updateStatusUI();
+          flowBuilder?.clearStatuses?.();
+          progressWrap.classList.add('visible');
+          progressStepLabel.textContent = `Starting from Step ${startIdx + 1}…`;
+          progressCounter.textContent = `${startIdx} / ${compiled.totalSteps}`;
+          chrome.runtime.sendMessage({
+            type: 'START_AUTOMATION',
+            runs: compiled.runs,
+            tabId: activeTabId,
+            continueOnRowError: Boolean(chkContinueRowErr?.checked),
+            infiniteLoop: false,
+            controls: getRunControls(),
+            startFromIndex: startIdx
+          });
+        },
         onNotify: (msg, level) => showToast(msg, level === 'error' ? 'err' : 'ok')
       });
     }
+
+    btnPause?.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ type: 'PAUSE_AUTOMATION' });
+      showToast('⏸ Pausing before next step…');
+    });
+
+    btnUndoFlow?.addEventListener('click', () => {
+      if (undoStack.length === 0) return;
+      redoStack.push(yamlEditor.value);
+      yamlEditor.value = undoStack.pop();
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+      refreshScenarioDropdown();
+      updateEditorGutter();
+      syncFlowFromYaml();
+      updateUndoRedoButtons();
+    });
+
+    btnRedoFlow?.addEventListener('click', () => {
+      if (redoStack.length === 0) return;
+      undoStack.push(yamlEditor.value);
+      yamlEditor.value = redoStack.pop();
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+      refreshScenarioDropdown();
+      updateEditorGutter();
+      syncFlowFromYaml();
+      updateUndoRedoButtons();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const tag = (document.activeElement?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+        if (undoStack.length > 0) { e.preventDefault(); btnUndoFlow?.click(); }
+      } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
+        if (redoStack.length > 0) { e.preventDefault(); btnRedoFlow?.click(); }
+      }
+    });
+
+    btnSaveToLib?.addEventListener('click', () => {
+      const defName = flowLibrarySelect?.value || (scenarioSelect?.value && scenarioSelect.value !== '__ALL__' ? scenarioSelect.value : 'My Flow');
+      const name = window.prompt('Save current flow to library as:', defName);
+      if (!name || !name.trim()) return;
+      const clean = name.trim().slice(0, 60);
+      savedFlows[clean] = yamlEditor.value;
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.LIBRARY]: savedFlows });
+      renderLibraryDropdown(clean);
+      showToast(`Saved "${clean}" to Flows Library.`);
+    });
+
+    flowLibrarySelect?.addEventListener('change', () => {
+      const name = flowLibrarySelect.value;
+      if (btnDeleteFromLib) btnDeleteFromLib.style.display = name ? '' : 'none';
+      if (name && savedFlows[name]) {
+        pushUndoSnapshot(yamlEditor.value);
+        yamlEditor.value = savedFlows[name];
+        stepCursor = 0;
+        chrome.storage?.local?.set?.({ [STORAGE_KEYS.YAML]: yamlEditor.value });
+        refreshScenarioDropdown();
+        updateEditorGutter();
+        syncFlowFromYaml();
+        showToast(`Loaded "${name}".`);
+      }
+    });
+
+    btnDeleteFromLib?.addEventListener('click', () => {
+      const name = flowLibrarySelect?.value;
+      if (!name || !savedFlows[name]) return;
+      delete savedFlows[name];
+      chrome.storage?.local?.set?.({ [STORAGE_KEYS.LIBRARY]: savedFlows });
+      renderLibraryDropdown('');
+      showToast(`Deleted "${name}" from library.`);
+    });
 
     btnToggleControls?.addEventListener('click', () => {
       const open = controlsDrawer.classList.toggle('hidden') === false;

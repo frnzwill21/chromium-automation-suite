@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.3 — MV3 Service Worker & Hardened Automation Engine
+ * Re:Play v5.1.0 — MV3 Service Worker & Hardened Automation Engine
  * Features: Control Flow (ifVisible/ifExists, continueOnError, storeVar), waitForNetworkIdle,
  * Cross-Frame iframe execution, Unified Shadow DOM + Name/ID/CSS/XPath/Text,
  * Data-Driven Batch Runs (with continueOnRowError), Auto-Retry + Failure Screenshots,
@@ -12,6 +12,7 @@ const { parseDurationMs, isSafeNavigableUrl, resolveVariables } = self.RePlayCor
 let isRunning = false;
 let isAborted = false;
 let isPausedForUser = false;
+let pauseRequested = false;
 let activeRunControls = {
   stepDelayMs: 0,
   jitterPct: 0,
@@ -116,13 +117,13 @@ chrome.runtime.onMessageExternal?.addListener((msg, sender, sendResponse) => {
   };
   chrome.storage?.local?.set?.({ replay_pending_handoff: payload }, () => {
     broadcast({ type: 'EXTERNAL_HANDOFF', payload });
-    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.0.3' });
+    sendResponse({ ok: true, receiver: 'Re:Play', version: '5.1.0' });
   });
   return true;
 });
 
 
-// --- v5.0.3: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
+// --- v5.1.0: Scheduled Runs (chrome.alarms), Run History & Webhook Export ---
 const SCHEDULE_KEY = 'replay_schedule_cfg';
 const HISTORY_KEY = 'replay_run_history';
 
@@ -212,7 +213,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     const runs = Array.isArray(msg.runs) && msg.runs.length > 0
       ? msg.runs
       : [{ rowIndex: 0, steps: msg.actions || [] }];
-    runBatchAutomation(runs, msg.tabId, { continueOnRowError: Boolean(msg.continueOnRowError), infiniteLoop: Boolean(msg.infiniteLoop), controls: msg.controls });
+    runBatchAutomation(runs, msg.tabId, { continueOnRowError: Boolean(msg.continueOnRowError), infiniteLoop: Boolean(msg.infiniteLoop), controls: msg.controls, startFromIndex: msg.startFromIndex });
     sendResponse({ status: 'started' });
     return true;
   }
@@ -228,8 +229,43 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.type === 'PAUSE_AUTOMATION') {
+    pauseRequested = true;
+    sendLog('Pause requested — will pause before next step...', 'warn');
+    sendResponse({ status: 'pausing' });
+    return true;
+  }
+
+  if (msg.type === 'START_ELEMENT_PICKER') {
+    resolveTargetTab(msg.tabId).then(async (tab) => {
+      assertScriptableUrl(tab.url);
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: injectElementPicker });
+      sendResponse({ ok: true });
+    }).catch((err) => sendResponse({ ok: false, error: err.message }));
+    return true;
+  }
+
+  if (msg.type === 'CANCEL_ELEMENT_PICKER') {
+    resolveTargetTab(msg.tabId).then(async (tab) => {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => { if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') window.__REPLAY_PICKER_CLEANUP__(); }
+      });
+      sendResponse({ ok: true });
+    }).catch(() => sendResponse({ ok: true }));
+    return true;
+  }
+
+  if (msg.type === 'PICKED_ELEMENT') {
+    broadcast({ type: 'PICKED_ELEMENT', locators: msg.locators || [], tag: msg.tag || '', preview: msg.preview || '' });
+    sendResponse({ ok: true });
+    return true;
+  }
+
   if (msg.type === 'RESUME_AUTOMATION') {
+    pauseRequested = false;
     isPausedForUser = false;
+    pauseRequested = false;
     if (typeof resumeResolver === 'function') {
       const fn = resumeResolver;
       resumeResolver = null;
@@ -432,6 +468,8 @@ async function captureFailureScreenshot(tabId, stepIndex, actionType, errorMsg) 
 async function runBatchAutomation(runs, tabId, opts = {}) {
   isRunning = true;
   isAborted = false;
+  pauseRequested = false;
+  const startFromIndex = Math.max(0, Math.floor(Number(opts.startFromIndex) || 0));
   const totalRuns = runs.length;
   const continueOnRowError = Boolean(opts.continueOnRowError);
   const infiniteLoop = Boolean(opts.infiniteLoop);
@@ -474,7 +512,12 @@ async function runBatchAutomation(runs, tabId, opts = {}) {
         sendLog(`--- Dataset Row ${rowNum}/${totalRuns} ---`, 'info');
       }
 
-      for (let i = 0; i < steps.length; i++) {
+      const firstIdx = (rIdx === 0 && cycleNum === 1) ? Math.min(startFromIndex, steps.length) : 0;
+      for (let s = 0; s < firstIdx; s++) {
+        completedGlobal++;
+        broadcast({ type: 'STEP_PROGRESS', rowIndex: rIdx, totalRows: totalRuns, stepIndex: s, total: steps.length, globalIndex: completedGlobal, grandTotal, actionType: steps[s].type, status: 'skipped', durationMs: 0 });
+      }
+      for (let i = firstIdx; i < steps.length; i++) {
         if (isAborted) {
           sendLog('Automation aborted by user.', 'warn');
           broadcast({ type: 'AUTOMATION_DONE', status: 'aborted', completed: completedGlobal, total: grandTotal });
@@ -652,6 +695,16 @@ async function runStepWithRetry(step, tabId, index, total, rowNum, sessionVars, 
     sendLog(`[${index + 1}/${total}] ${step.type} ⊘ skipped (disabled)`, 'info');
     return { ok: true, skipped: true, detail: 'disabled' };
   }
+  if (pauseRequested || step?.breakpoint) {
+    const reason = step?.breakpoint ? `Breakpoint hit before Step ${index + 1} (${step.type})` : `Paused before Step ${index + 1} (${step.type})`;
+    pauseRequested = false;
+    isPausedForUser = true;
+    sendLog(`⏸ ${reason} — click ▶ Resume to continue.`, 'warn');
+    broadcast({ type: 'PAUSED_FOR_USER', message: reason, stepIndex: index });
+    const resumed = await new Promise((resolve) => { resumeResolver = resolve; });
+    isPausedForUser = false;
+    if (!resumed || isAborted) return { ok: false, error: 'Aborted' };
+  }
   const maxRetries = Number(step.retry) || 0;
   const retryDelay = Number(step.retryDelay) || 500;
   const preDelay = Number(step.delayBefore) || 0;
@@ -718,7 +771,7 @@ async function highlightOnTab(locators, tabId, frame = null, nth = null) {
 async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = {}, runExtracted = null) {
   const { type } = step;
   // Dynamically interpolate any variables produced by earlier storeVar / extractText steps
-  const param = (type === 'ifExists' || type === 'ifVisible' || type === 'repeat' || type === 'whileVisible' || type === 'forEach' || type === 'forEachElement')
+  const param = (type === 'ifExists' || type === 'ifVisible' || type === 'ifText' || type === 'ifValue' || type === 'repeat' || type === 'whileVisible' || type === 'forEach' || type === 'forEachElement')
     ? step.param
     : resolveVariables(step.param, sessionVars);
   const prefix = `[${index + 1}/${total}] ${type}`;
@@ -825,13 +878,16 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const limit = rawMax === 0 ? foundCount : Math.min(foundCount, Math.max(1, rawMax || 200));
     const prevLoopIdx = sessionVars.loop_index;
     const prevLoopCnt = sessionVars.loop_count;
+    const prevScope = sessionVars.__scope;
+    const isScoped = Boolean(param?.scope);
     sessionVars.loop_count = String(limit);
-    sendLog(`${prefix}: found ${foundCount} matching element(s), iterating 1..${limit}`, 'info');
+    sendLog(`${prefix}: found ${foundCount} matching element(s)${isScoped ? ' [SCOPED]' : ''}, iterating 1..${limit}`, 'info');
     try {
       for (let iter = 1; iter <= limit; iter++) {
         if (isAborted) throw new Error('Aborted');
         sessionVars.loop_index = String(iter);
-        sendLog(`  ↳ element ${iter}/${limit}`, 'info');
+        if (isScoped) sessionVars.__scope = { locators: locs, nth: iter };
+        sendLog(`  ↳ element ${iter}/${limit}${isScoped ? ' (scoped)' : ''}`, 'info');
         for (let bIdx = 0; bIdx < body.length; bIdx++) {
           if (isAborted) throw new Error('Aborted');
           const sub = body[bIdx];
@@ -846,6 +902,8 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
       else sessionVars.loop_index = prevLoopIdx;
       if (prevLoopCnt === undefined) delete sessionVars.loop_count;
       else sessionVars.loop_count = prevLoopCnt;
+      if (prevScope === undefined) delete sessionVars.__scope;
+      else sessionVars.__scope = prevScope;
     }
     return { detail: `${limit} element(s)` };
   }
@@ -883,7 +941,7 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
   }
 
   // Conditional Branching: ifExists / ifVisible
-  if (type === 'ifExists' || type === 'ifVisible') {
+  if (type === 'ifExists' || type === 'ifVisible' || type === 'ifText' || type === 'ifValue') {
     const tab = await chrome.tabs.get(tabId);
     assertScriptableUrl(tab?.url);
     const condOnly = { ...param };
@@ -892,8 +950,20 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     const resolvedCond = resolveVariables(condOnly, sessionVars);
     const locs = normalizeParamLocators(resolvedCond);
     if (locs.length === 0) throw new Error(`${type} requires locators or ref.`);
-    const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null, nth: resolvedCond?.nth ?? resolvedCond?.index ?? null });
-    const conditionMet = type === 'ifVisible' ? (check.found && check.visible) : Boolean(check.found);
+    const check = await execPageAction(tabId, 'probeElement', { locators: locs, frame: resolvedCond?.frame || null, nth: resolvedCond?.nth ?? resolvedCond?.index ?? null, scope: sessionVars.__scope || null });
+    let conditionMet = false;
+    if (type === 'ifVisible') conditionMet = Boolean(check.found && check.visible);
+    else if (type === 'ifExists') conditionMet = Boolean(check.found);
+    else if (type === 'ifText') {
+      const actualTxt = String(check.text ?? '');
+      if (resolvedCond.equals !== undefined) conditionMet = check.found && actualTxt.trim() === String(resolvedCond.equals).trim();
+      else conditionMet = check.found && actualTxt.toLowerCase().includes(String(resolvedCond.contains ?? resolvedCond.text ?? '').toLowerCase());
+    } else if (type === 'ifValue') {
+      const actualVal = String(check.value ?? '').trim();
+      if (resolvedCond.isEmpty) conditionMet = check.found && actualVal === '';
+      else if (resolvedCond.isFilled) conditionMet = check.found && actualVal !== '';
+      else conditionMet = check.found && actualVal === String(resolvedCond.equals ?? resolvedCond.value ?? '').trim();
+    }
     const branch = conditionMet ? (param?.then || []) : (param?.else || []);
     sendLog(`${prefix} → ${conditionMet ? 'TRUE (then)' : 'FALSE (else)'} [${branch.length} step(s)]`, 'info');
     for (let bIdx = 0; bIdx < branch.length; bIdx++) {
@@ -1033,7 +1103,8 @@ async function executeStep(step, tabId, index, total, rowNum = 1, sessionVars = 
     throw new Error(`Timed out after ${timeoutMs}ms waiting for condition (${type}).`);
   }
 
-  const res = await execPageAction(tabId, type, param);
+  const execParam = (sessionVars.__scope && param && typeof param === 'object' && !Array.isArray(param)) ? { ...param, scope: sessionVars.__scope } : param;
+  const res = await execPageAction(tabId, type, execParam);
   if (!res || !res.ok) {
     throw new Error(res?.error || `Action "${type}" failed.`);
   }
@@ -1259,26 +1330,26 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     return acc;
   }
 
-  function findAllElementsDeep(locators) {
-    if (!Array.isArray(locators)) return [];
+  function findAllElementsDeep(locators, searchRoot = document) {
+    if (!Array.isArray(locators) || !searchRoot) return [];
     for (const loc of locators) {
       if (!loc || typeof loc !== 'object') continue;
       let list = [];
       if (loc.Name) {
-        list = queryAllDeep(document, `[name="${cssEscapeAttr(loc.Name)}"]`);
+        list = queryAllDeep(searchRoot, `[name="${cssEscapeAttr(loc.Name)}"]`);
       } else if (loc.ID) {
         const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(loc.ID)) : String(loc.ID);
-        list = queryAllDeep(document, `#${escaped}`);
-        if (list.length === 0) {
+        list = queryAllDeep(searchRoot, `#${escaped}`);
+        if (list.length === 0 && searchRoot === document) {
           const byId = document.getElementById(String(loc.ID));
           if (byId) list = [byId];
         }
       } else if (loc.CSS) {
-        list = queryAllDeep(document, String(loc.CSS));
+        list = queryAllDeep(searchRoot, String(loc.CSS));
       } else if (loc.XPath) {
         try {
           const snapType = (typeof XPathResult !== 'undefined' && XPathResult.ORDERED_NODE_SNAPSHOT_TYPE) || 7;
-          const r = document.evaluate(String(loc.XPath), document, null, snapType, null);
+          const r = document.evaluate(String(loc.XPath), searchRoot, null, snapType, null);
           if (r && typeof r.snapshotLength === 'number') {
             for (let i = 0; i < r.snapshotLength; i++) list.push(r.snapshotItem(i));
           } else if (r && r.singleNodeValue) {
@@ -1288,16 +1359,17 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
           list = [];
         }
       } else if (loc.Text) {
-        list = queryAllByTextDeep(document, loc.Text);
+        list = queryAllByTextDeep(searchRoot, loc.Text);
       }
       if (list.length > 0) return list;
     }
     return [];
   }
 
-  function findElementDeep(locators, nth = null) {
+  function findElementDeep(locators, nth = null, searchRoot = document) {
+    if (!searchRoot) return null;
     if (nth !== null && nth !== undefined && String(nth).trim() !== '') {
-      const all = findAllElementsDeep(locators);
+      const all = findAllElementsDeep(locators, searchRoot);
       if (all.length === 0) return null;
       const s = String(nth).trim().toLowerCase();
       if (s === 'last') return all[all.length - 1];
@@ -1311,21 +1383,21 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
       let el = null;
 
       if (loc.Name) {
-        el = queryDeep(document, `[name="${cssEscapeAttr(loc.Name)}"]`);
+        el = queryDeep(searchRoot, `[name="${cssEscapeAttr(loc.Name)}"]`);
       } else if (loc.ID) {
         const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(loc.ID)) : String(loc.ID);
-        el = document.getElementById(String(loc.ID)) || queryDeep(document, `#${escaped}`);
+        el = (searchRoot === document ? document.getElementById(String(loc.ID)) : null) || queryDeep(searchRoot, `#${escaped}`);
       } else if (loc.CSS) {
-        el = queryDeep(document, String(loc.CSS));
+        el = queryDeep(searchRoot, String(loc.CSS));
       } else if (loc.XPath) {
         try {
-          const r = document.evaluate(String(loc.XPath), document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
+          const r = document.evaluate(String(loc.XPath), searchRoot, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
           el = r.singleNodeValue;
         } catch {
           el = null;
         }
       } else if (loc.Text) {
-        el = queryByTextDeep(document, loc.Text);
+        el = queryByTextDeep(searchRoot, loc.Text);
       }
 
       if (el) return el;
@@ -1406,9 +1478,21 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
     return { ok: true, count: all.length };
   }
 
+  let activeSearchRoot = document;
+  if (param && typeof param === 'object' && param.scope && Array.isArray(param.scope.locators) && actionType !== 'countElements') {
+    const scEl = findElementDeep(param.scope.locators, param.scope.nth ?? null, document);
+    if (!scEl) {
+      if (actionType === 'probeElement') return { ok: true, found: false, visible: false, text: '', value: '' };
+      return { ok: false, error: `Scoped container not found (nth=${param.scope.nth}).` };
+    }
+    activeSearchRoot = scEl;
+  }
+
   if (actionType === 'probeElement') {
-    const el = findElementDeep(locs, nthArg);
-    return { ok: true, found: Boolean(el), visible: el ? isElementVisible(el) : false };
+    const el = findElementDeep(locs, nthArg, activeSearchRoot);
+    const elText = el ? (el.innerText || el.textContent || '').trim() : '';
+    const elVal = el ? (el.value !== undefined && el.value !== null ? String(el.value) : elText) : '';
+    return { ok: true, found: Boolean(el), visible: el ? isElementVisible(el) : false, text: elText, value: elVal };
   }
 
   if (actionType === 'highlight') {
@@ -1498,7 +1582,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
 
-  // --- v5.0.3: Self-Healing Semantic Locator Fallback ---
+  // --- v5.1.0: Self-Healing Semantic Locator Fallback ---
   function extractSemanticHints(locators, p) {
     const hints = [];
     if (p && typeof p === 'object' && p._refName) hints.push(String(p._refName));
@@ -1617,7 +1701,7 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
   const hasExplicitNth = nthArg !== null && nthArg !== undefined && String(nthArg).trim() !== '';
-  let el = findElementDeep(locs, nthArg);
+  let el = findElementDeep(locs, nthArg, activeSearchRoot);
   let healMeta = null;
   if (!el && !hasExplicitNth && actionType !== 'assertVisible' && actionType !== 'probeElement') {
     const healed = selfHealElement(locs, param);
@@ -1672,6 +1756,10 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
   if (actionType === 'type') {
+    if (param?.skipIfFilled) {
+      const cur = el.isContentEditable ? String(el.textContent || '').trim() : String(el.value ?? '').trim();
+      if (cur !== '') return withHeal({ ok: true, skipped: true, detail: 'already filled (skipped)' });
+    }
     const text = String(param?.text ?? param?.value ?? '');
     const charDelay = Math.max(0, Math.min(500, Math.floor(Number(param?.typingDelay) || 0)));
     scrollTarget(el);
@@ -1715,6 +1803,10 @@ function injectExecuteAction(actionType, param, frameFilter, skipTopFrame = fals
   }
 
   if (actionType === 'select') {
+    if (param?.skipIfFilled) {
+      const cur = String(el.value ?? '').trim();
+      if (cur !== '') return withHeal({ ok: true, skipped: true, detail: `already selected "${cur}" (skipped)` });
+    }
     const targetVal = String(param?.value ?? param?.option ?? param?.text ?? '');
     scrollTarget(el);
     if (el.tagName === 'SELECT') {
@@ -2061,4 +2153,128 @@ function injectSmartRecorder() {
     document.removeEventListener('keydown', onKeyDown, true);
     document.getElementById('__replay-rec-badge')?.remove();
   };
+}
+
+
+// --- v5.1.0: In-App Live Element Picker (Shadow DOM aware, self-cleaning) ---
+function injectElementPicker() {
+  if (typeof window.__REPLAY_PICKER_CLEANUP__ === 'function') {
+    window.__REPLAY_PICKER_CLEANUP__();
+  }
+  const overlay = document.createElement('div');
+  overlay.id = '__replay_picker_box__';
+  Object.assign(overlay.style, {
+    position: 'fixed', pointerEvents: 'none', zIndex: '2147483646',
+    border: '2px solid #6366f1', background: 'rgba(99, 102, 241, 0.14)',
+    borderRadius: '4px', transition: 'all 0.05s ease', display: 'none'
+  });
+  const tip = document.createElement('div');
+  tip.id = '__replay_picker_tip__';
+  Object.assign(tip.style, {
+    position: 'fixed', pointerEvents: 'none', zIndex: '2147483647',
+    background: '#0f172a', color: '#f8fafc', fontSize: '11px', fontFamily: 'monospace',
+    padding: '3px 7px', borderRadius: '5px', border: '1px solid #6366f1',
+    boxShadow: '0 4px 12px rgba(0,0,0,0.35)', display: 'none', maxWidth: '340px',
+    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis'
+  });
+  document.documentElement.append(overlay, tip);
+
+  function isUnstable(id) {
+    if (!id) return true;
+    return /^:r[0-9a-z]+:$/i.test(id) || /^radix-/i.test(id) || /^headlessui-/i.test(id) || /[0-9a-f]{8}-[0-9a-f]{4}/i.test(id);
+  }
+  function deepTarget(x, y) {
+    let el = document.elementFromPoint(x, y);
+    while (el && el.shadowRoot) {
+      const inner = el.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === el) break;
+      el = inner;
+    }
+    return el;
+  }
+  function buildLocators(el) {
+    const locs = [];
+    const tag = (el.tagName || 'div').toLowerCase();
+    const name = el.getAttribute?.('name');
+    if (name) locs.push({ Name: name });
+    if (el.id && !isUnstable(el.id)) locs.push({ ID: el.id });
+    const testId = el.getAttribute?.('data-testid') || el.getAttribute?.('data-test');
+    if (testId) locs.push({ CSS: `[data-testid="${testId.replace(/"/g, '\\"')}"]` });
+    const aria = el.getAttribute?.('aria-label');
+    if (aria) locs.push({ CSS: `${tag}[aria-label="${aria.replace(/"/g, '\\"')}"]` });
+    if (name) {
+      locs.push({ CSS: `${tag}[name="${name.replace(/"/g, '\\"')}"]` });
+    } else if (locs.length === 0) {
+      const parts = [];
+      let cur = el;
+      for (let d = 0; cur && cur.nodeType === 1 && cur !== document.body && d < 4; d++) {
+        const t = cur.tagName.toLowerCase();
+        if (cur.id && !isUnstable(cur.id)) { parts.unshift(`#${CSS.escape(cur.id)}`); break; }
+        const cls = Array.from(cur.classList || []).filter((c) => c.length > 1 && c.length < 30 && !/^(hover|focus|active|ng-)/.test(c)).slice(0, 2);
+        let seg = t + (cls.length ? '.' + cls.map((c) => CSS.escape(c)).join('.') : '');
+        const parent = cur.parentElement;
+        if (parent) {
+          const sibs = Array.from(parent.children).filter((s) => s.tagName === cur.tagName);
+          if (sibs.length > 1) seg += `:nth-of-type(${sibs.indexOf(cur) + 1})`;
+        }
+        parts.unshift(seg);
+        cur = parent;
+      }
+      locs.push({ CSS: parts.join(' > ') || tag });
+    }
+    return locs;
+  }
+
+  let hovered = null;
+  function onMove(e) {
+    const el = deepTarget(e.clientX, e.clientY);
+    if (!el || el === overlay || el === tip) return;
+    hovered = el;
+    const r = el.getBoundingClientRect();
+    overlay.style.display = 'block';
+    overlay.style.left = `${r.left}px`;
+    overlay.style.top = `${r.top}px`;
+    overlay.style.width = `${r.width}px`;
+    overlay.style.height = `${r.height}px`;
+    const locs = buildLocators(el);
+    const first = locs[0] ? `${Object.keys(locs[0])[0]}: ${Object.values(locs[0])[0]}` : el.tagName.toLowerCase();
+    tip.textContent = `🎯 ${first} (Esc to cancel)`;
+    tip.style.display = 'block';
+    tip.style.left = `${Math.max(6, Math.min(window.innerWidth - 350, r.left))}px`;
+    tip.style.top = `${Math.max(6, r.top > 28 ? r.top - 26 : r.bottom + 6)}px`;
+  }
+  function onClick(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    const target = hovered || deepTarget(e.clientX, e.clientY);
+    cleanup();
+    if (target) {
+      const locs = buildLocators(target);
+      chrome.runtime.sendMessage({
+        type: 'PICKED_ELEMENT',
+        locators: locs,
+        tag: (target.tagName || '').toLowerCase(),
+        preview: (target.innerText || target.value || '').trim().slice(0, 40)
+      });
+    }
+  }
+  function onKey(e) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cleanup();
+    }
+  }
+  function cleanup() {
+    document.removeEventListener('mousemove', onMove, true);
+    document.removeEventListener('click', onClick, true);
+    document.removeEventListener('keydown', onKey, true);
+    overlay.remove();
+    tip.remove();
+    delete window.__REPLAY_PICKER_CLEANUP__;
+  }
+  window.__REPLAY_PICKER_CLEANUP__ = cleanup;
+  document.addEventListener('mousemove', onMove, true);
+  document.addEventListener('click', onClick, true);
+  document.addEventListener('keydown', onKey, true);
 }

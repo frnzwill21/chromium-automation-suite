@@ -1,5 +1,5 @@
 /**
- * Re:Play v5.0.3 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
+ * Re:Play v5.1.0 — Interactive Visual Flow Builder (Two-Way Sync with Taurus YAML)
  * MV3 CSP-safe (zero inline handlers, pure DOM APIs), supports nested loops/branches,
  * drag-and-drop reordering, live step status highlighting, per-step timing/interaction
  * controls, and 1-click Smart Generalize to forEachElement.
@@ -33,6 +33,8 @@
     forEach:            { label: 'For Each List',  cat: 'loop',   icon: '☰', hasLoc: false, isLoop: true, valKey: 'as',       valLabel: 'Variable name', placeholder: 'item' },
     ifVisible:          { label: 'If Visible',     cat: 'branch', icon: '◇', hasLoc: true,  isBranch: true },
     ifExists:           { label: 'If Exists',      cat: 'branch', icon: '◇', hasLoc: true,  isBranch: true },
+    ifText:             { label: 'If Text Matches',cat: 'branch', icon: '◇', hasLoc: true,  isBranch: true, valKey: 'contains', valLabel: 'Contains text', placeholder: 'Approved' },
+    ifValue:            { label: 'If Value Matches',cat:'branch', icon: '◇', hasLoc: true,  isBranch: true, valKey: 'equals',   valLabel: 'Expected value (or leave empty w/ isEmpty)', placeholder: '5' },
     extractText:        { label: 'Extract Text',   cat: 'data',   icon: '⤓', hasLoc: true,  valKey: 'saveAs', valLabel: 'Save as key', placeholder: 'title' },
     storeVar:           { label: 'Store Variable', cat: 'data',   icon: '$', hasLoc: false, valKey: 'value',  valLabel: 'Value', placeholder: 'value' },
     assertText:         { label: 'Assert Text',    cat: 'data',   icon: '✓', hasLoc: true,  valKey: 'text',   valLabel: 'Expected text', placeholder: 'Success' },
@@ -55,6 +57,8 @@
     }),
     repeat:         () => ({ repeat: { times: 3, actions: [{ click: { locators: [{ CSS: 'button.next' }] } }, { pauseFor: '300ms' }] } }),
     ifVisible:      () => ({ ifVisible: { locators: [{ CSS: '.modal' }], then: [{ pressKey: 'Escape' }] } }),
+    ifText:         () => ({ ifText: { locators: [{ CSS: '.status' }], contains: 'Pending', then: [{ click: { locators: [{ CSS: 'button.approve' }] } }] } }),
+    ifValue:        () => ({ ifValue: { locators: [{ CSS: 'select' }], isEmpty: true, then: [{ select: { locators: [{ CSS: 'select' }], value: '5' } }] } }),
     extractText:    () => ({ extractText: { locators: [{ CSS: 'h1' }], saveAs: 'heading' } }),
     pauseForUser:   () => ({ pauseForUser: 'Finish manual action, then click Resume' }),
     go:             () => ({ go: 'https://example.com' })
@@ -116,7 +120,7 @@
     return loc.value || meta.label;
   }
 
-  function createFlowBuilder({ container, onYamlChange, onTestLocator, onNotify }) {
+  function createFlowBuilder({ container, onYamlChange, onTestLocator, onPickElement, onRunFromHere, onNotify }) {
     let currentDoc = null;
     let currentScenarioName = null;
     let currentReqIdx = 0;
@@ -189,9 +193,10 @@
         const pathKey = parentPath ? `${parentPath}.${idx}` : `${idx}`;
         const isExpanded = expandedKeys.has(pathKey);
         const isDisabled = Boolean(param && typeof param === 'object' && param.disabled);
+        const hasBp = Boolean(param && typeof param === 'object' && param.breakpoint);
         const liveStatus = depth === 0 ? stepStatuses.get(idx) : null;
 
-        const card = el('div', `flow-card cat-${meta.cat}${isExpanded ? ' expanded' : ''}${isDisabled ? ' is-disabled' : ''}${liveStatus ? ` status-${liveStatus.status}` : ''}`);
+        const card = el('div', `flow-card cat-${meta.cat}${isExpanded ? ' expanded' : ''}${isDisabled ? ' is-disabled' : ''}${hasBp ? ' has-breakpoint' : ''}${liveStatus ? ` status-${liveStatus.status}` : ''}`);
         card.dataset.path = pathKey;
         card.draggable = true;
 
@@ -227,7 +232,16 @@
         // Card Header (clickable to expand/collapse)
         const head = el('div', 'flow-card-head');
         const left = el('div', 'flow-card-left');
-        const stepBadge = el('span', 'flow-num', depth === 0 ? `${idx + 1}` : `${idx + 1}`);
+        const stepBadge = el('button', `flow-num${hasBp ? ' bp-active' : ''}`, hasBp ? '●' : `${idx + 1}`);
+        stepBadge.type = 'button';
+        stepBadge.title = hasBp ? 'Remove Breakpoint' : 'Click to toggle Breakpoint (pause before this step)';
+        stepBadge.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const obj = ensureObjectParam(list, idx, type);
+          obj.breakpoint = !obj.breakpoint;
+          if (!obj.breakpoint) delete obj.breakpoint;
+          commitDoc(); rerender();
+        });
         const iconSpan = el('span', `flow-icon cat-${meta.cat}`, meta.icon);
         const info = el('div', 'flow-info');
         const titleRow = el('div', 'flow-title-row');
@@ -249,6 +263,15 @@
           }
           if (param.retry > 0) {
             titleRow.appendChild(el('span', 'flow-chip', `↻${param.retry}`));
+          }
+          if (param.scope || param.scoped) {
+            titleRow.appendChild(el('span', 'flow-chip chip-scope', 'SCOPED'));
+          }
+          if (param.skipIfFilled) {
+            titleRow.appendChild(el('span', 'flow-chip chip-delay', 'SKIP-FILLED'));
+          }
+          if (hasBp) {
+            titleRow.appendChild(el('span', 'flow-chip chip-bp', 'BP'));
           }
           if (isDisabled) {
             titleRow.appendChild(el('span', 'flow-chip chip-off', 'OFF'));
@@ -278,6 +301,11 @@
           b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
           return b;
         };
+        if (depth === 0 && typeof onRunFromHere === 'function') {
+          acts.appendChild(mkAct('▶', 'Run workflow starting from this step', () => {
+            onRunFromHere(idx + implicitUrlOffset);
+          }, 'run-from'));
+        }
         if (idx > 0) {
           acts.appendChild(mkAct('▲', 'Move up', () => {
             const tmp = list[idx - 1]; list[idx - 1] = list[idx]; list[idx] = tmp;
@@ -366,7 +394,22 @@
               }
             });
 
-            locRow.append(kindSel, locInput, btnTest);
+            const btnPick = el('button', 'btn btn-sm btn-bridge', '🎯');
+            btnPick.type = 'button';
+            btnPick.title = 'Pick element directly from active page (Esc to cancel)';
+            btnPick.addEventListener('click', () => {
+              if (typeof onPickElement === 'function') {
+                onPickElement((pickedLocs) => {
+                  if (!Array.isArray(pickedLocs) || pickedLocs.length === 0) return;
+                  const obj = ensureObjectParam(list, idx, type);
+                  delete obj.ref;
+                  obj.locators = pickedLocs;
+                  commitDoc();
+                  rerender();
+                });
+              }
+            });
+            locRow.append(kindSel, locInput, btnPick, btnTest);
             insp.appendChild(locRow);
 
             // Smart Generalize Banner (when single-row locator pattern detected)
@@ -552,6 +595,25 @@
             const obj = ensureObjectParam(list, idx, type);
             if (v) obj.continueOnError = true; else delete obj.continueOnError;
           }));
+          if (type === 'forEachElement') {
+            toggles.appendChild(mkCheck('Scoped Container (within each row)', Boolean(param && typeof param === 'object' && (param.scope || param.scoped)), (v) => {
+              const obj = ensureObjectParam(list, idx, type);
+              delete obj.scoped;
+              if (v) obj.scope = true; else delete obj.scope;
+            }));
+          }
+          if (type === 'type' || type === 'select') {
+            toggles.appendChild(mkCheck('Skip if already filled', Boolean(param && typeof param === 'object' && param.skipIfFilled), (v) => {
+              const obj = ensureObjectParam(list, idx, type);
+              if (v) obj.skipIfFilled = true; else delete obj.skipIfFilled;
+            }));
+          }
+          if (type === 'ifValue') {
+            toggles.appendChild(mkCheck('Match when empty (isEmpty)', Boolean(param && typeof param === 'object' && param.isEmpty), (v) => {
+              const obj = ensureObjectParam(list, idx, type);
+              if (v) { obj.isEmpty = true; delete obj.isFilled; } else delete obj.isEmpty;
+            }));
+          }
           toggles.appendChild(mkCheck('Skip Step (Disabled)', isDisabled, (v) => {
             const obj = ensureObjectParam(list, idx, type);
             if (v) obj.disabled = true; else delete obj.disabled;
@@ -627,6 +689,8 @@
         ['forEachElement', '⇶ Loop Elements'],
         ['repeat', '⟳ Repeat'],
         ['ifVisible', '◇ If Visible'],
+        ['ifText', '◇ If Text'],
+        ['ifValue', '◇ If Value'],
         ['extractText', '⤓ Extract'],
         ['pauseForUser', '✋ Pause']
       ].forEach(([key, lbl]) => {
